@@ -17,7 +17,10 @@ divisora para copos, taças e pratos, caixas para potes e assadeiras.
 
 ## O que ele faz
 
-- **Dashboard** — valor em estoque, itens abaixo do estoque mínimo,
+- **Dashboard** — relatório estilo Power BI (canvas cinza, visuais brancos,
+  segmentadores de categoria/tipo/período com cross-filtering, cartões de
+  KPI, colunas entradas x saídas, rosca por categoria e matriz de itens
+  com barra de dados): valor em estoque, itens abaixo do estoque mínimo,
   compras do mês, entradas × saídas, gráfico de movimentação dos últimos
   14 dias, itens mais movimentados e pedidos aguardando recebimento.
 - **Estoque** — matérias-primas (areia sílica, barrilha, calcário,
@@ -67,7 +70,7 @@ Desenvolvimento: `npm run dev` (front, com proxy para a API) e
 | Rota | Descrição |
 |---|---|
 | `GET /api/health` | saúde do serviço e contadores |
-| `GET /api/dashboard` | métricas, gráfico 14 dias, alertas |
+| `GET /api/dashboard` | métricas, séries diárias p/ segmentadores, alertas |
 | `GET /api/items?search=&category=&belowMin=1` | itens com saldo e valor |
 | `GET /api/movements?type=&itemId=&days=` | histórico de movimentações |
 | `POST /api/movements` | registra entrada/saída/ajuste (valida saldo) |

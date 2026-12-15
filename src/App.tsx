@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import {
-  AreaLine, CARD_CLS, CATEGORY_COLORS, ChartCard, Donut, GroupedColumnsLine,
-  KpiCard, Legend, PBI, PBI_PALETTE, RankedBars, StackedColumns, compactBRL, pctChange,
+  AreaLine, CARD_CLS, CATEGORY_COLORS, ChartCard, Donut, GroupedColumns,
+  KpiCard, Legend, PBI, PBI_PALETTE, RankedBars, Slicer, StackedColumns, compactBRL, pctChange,
 } from './charts'
 
 const CATEGORIES: Record<string, string> = {
@@ -54,6 +54,9 @@ export default function App() {
   const [movType, setMovType] = useState('')
   const [movDays, setMovDays] = useState('30')
   const [orderStatus, setOrderStatus] = useState('')
+  const [repCategory, setRepCategory] = useState('')
+  const [repType, setRepType] = useState('')
+  const [repDays, setRepDays] = useState('14')
   const [invPeriod, setInvPeriod] = useState('month')
   const [invFrom, setInvFrom] = useState('')
   const [invTo, setInvTo] = useState('')
@@ -149,117 +152,173 @@ export default function App() {
     flash(`${item.name} está abaixo do mínimo — pedido sugerido já preenchido, é só escolher o fornecedor.`)
   }
 
-  const inputCls = 'w-full rounded-lg border border-[var(--ec-border)] bg-[var(--ec-surface)] px-3 py-2.5 text-sm text-[var(--ec-text)]'
+  const inputCls = 'w-full rounded-[2px] border border-[var(--ec-border)] bg-[var(--ec-surface)] px-2.5 py-2 text-[13px] text-[var(--ec-text)]'
   const cardCls = CARD_CLS
-  // séries derivadas p/ os gráficos estilo Power BI
-  const prev = dash?.previous
-  const cur14 = dash?.current14
-  const chartData = (dash?.chart || []).map((c: any) => ({ label: dateBR(c.date), a: c.entradas, b: c.saidas }))
-  const stockSpark: number[] = []
-  if (dash?.chart) {
-    let acc = dash.stockValue - dash.chart.reduce((s: number, c: any) => s + (c.entradas - c.saidas), 0)
-    stockSpark.push(acc)
-    for (const c of dash.chart) { acc += c.entradas - c.saidas; stockSpark.push(acc) }
+
+  // ----- relatório: segmentadores filtram todos os visuais (cross-filtering) -----
+  const repDaysN = Number(repDays)
+  const dayKey = (offset: number) => {
+    const d = new Date(); d.setDate(d.getDate() - offset)
+    return d.toISOString().slice(0, 10)
   }
-  const supplierTotal = (dash?.purchasesBySupplier || []).reduce((s: number, r: any) => s + r.total, 0)
+  const startKey = dayKey(repDaysN - 1)
+  const prevStartKey = dayKey(repDaysN * 2 - 1)
+  const movAll: any[] = dash?.movDaily || []
+  const movMatch = (m: any) =>
+    (!repCategory || m.category === repCategory) && (!repType || m.type === repType)
+  const movCur = movAll.filter((m) => movMatch(m) && m.date >= startKey)
+  const movPrev = movAll.filter((m) => movMatch(m) && m.date >= prevStartKey && m.date < startKey)
+  const hasPrev = repDaysN * 2 <= 30
+  const sumMov = (list: any[], types: string[]) =>
+    list.filter((m) => types.includes(m.type)).reduce((sum, m) => sum + m.value, 0)
+  const entriesValue = sumMov(movCur, ['entrada'])
+  const exitsValue = sumMov(movCur, ['saida_entrega', 'saida_ecommerce'])
+  const entriesPrev = sumMov(movPrev, ['entrada'])
+  const exitsPrev = sumMov(movPrev, ['saida_entrega', 'saida_ecommerce'])
+  const chartData = Array.from({ length: repDaysN }, (_, i) => {
+    const key = dayKey(repDaysN - 1 - i)
+    const dayMovs = movCur.filter((m) => m.date === key)
+    return {
+      label: dateBR(key + 'T12:00:00'),
+      a: sumMov(dayMovs, ['entrada']),
+      b: sumMov(dayMovs, ['saida_entrega', 'saida_ecommerce']),
+    }
+  })
+  const ordAll: any[] = dash?.ordersDaily || []
+  const ordMatch = (o: any) => !repCategory || o.category === repCategory
+  const ordCur = ordAll.filter((o) => ordMatch(o) && o.date >= startKey)
+  const ordPrev = ordAll.filter((o) => ordMatch(o) && o.date >= prevStartKey && o.date < startKey)
+  const purchasesValue = ordCur.reduce((sum, o) => sum + o.total, 0)
+  const purchasesCount = ordCur.reduce((sum, o) => sum + o.count, 0)
+  const purchasesPrev = ordPrev.reduce((sum, o) => sum + o.total, 0)
+  const supplierAgg = new Map<string, { total: number; count: number }>()
+  for (const o of ordCur) {
+    const row = supplierAgg.get(o.supplierName) || { total: 0, count: 0 }
+    row.total += o.total; row.count += o.count
+    supplierAgg.set(o.supplierName, row)
+  }
+  const supplierRows = [...supplierAgg.entries()]
+    .map(([supplierName, r]) => ({ supplierName, ...r }))
+    .sort((a, b) => b.total - a.total)
+  const repItems = (meta.items || []).filter((i: any) => !repCategory || i.category === repCategory)
+  const repStockValue = repItems.reduce((sum: number, i: any) => sum + i.balance * i.avgCost, 0)
+  const repBelowMin = repItems.filter((i: any) => i.balance < i.minStock)
+  const topAgg = new Map<string, { qty: number; value: number }>()
+  for (const m of movCur) {
+    const row = topAgg.get(m.itemId) || { qty: 0, value: 0 }
+    row.qty += m.qty; row.value += m.value
+    topAgg.set(m.itemId, row)
+  }
+  const topRows = [...topAgg.entries()]
+    .map(([itemId, r]) => ({ item: (meta.items || []).find((i: any) => i.id === itemId), ...r }))
+    .filter((r) => r.item)
+    .sort((a, b) => b.qty - a.qty)
+    .slice(0, 6)
+  const matrixRows = [...repItems]
+    .map((i: any) => ({ ...i, stockValue: i.balance * i.avgCost, belowMin: i.balance < i.minStock }))
+    .sort((a: any, b: any) => b.stockValue - a.stockValue)
+  const matrixMax = Math.max(1, ...matrixRows.map((i: any) => i.stockValue))
+  const periodLabel = `últimos ${repDaysN} dias`
+  const deltaLabel = `vs ${repDaysN} dias anteriores`
 
   return (
     <div className="min-h-screen bg-[var(--ec-bg)] text-[var(--ec-text)]">
       <header className="sticky top-0 z-20 border-b border-[var(--ec-border)] bg-[var(--ec-surface)]">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-3 sm:px-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#118DFF] to-[#0F9B8E] text-sm font-extrabold text-white shadow-sm">E$</span>
-            <div>
-              <h1 className="text-lg font-extrabold leading-tight sm:text-xl">Gestão de Estoque</h1>
-              <p className="hidden text-xs text-[var(--ec-muted)] sm:block">Compras e estoque — indústria de vidro</p>
-            </div>
+        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 px-3 pt-2.5 sm:px-4">
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-base font-semibold leading-tight">Gestão de Estoque</h1>
+            <p className="hidden text-xs text-[var(--ec-muted)] sm:block">Compras, recebimento e expedição — indústria de vidro</p>
           </div>
-          <button onClick={toggleTheme} className="rounded-full border border-[var(--ec-border)] px-3 py-2 text-sm font-bold">
-            {theme === 'dark' ? '☀️ Claro' : '🌙 Escuro'}
+          <button onClick={toggleTheme}
+            className="rounded-[2px] border border-[var(--ec-border)] px-2.5 py-1 text-xs hover:bg-[var(--ec-surface2)]">
+            {theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
           </button>
         </div>
-        <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 pb-2 sm:px-4">
+        <nav className="mx-auto flex max-w-[1280px] gap-4 overflow-x-auto px-3 sm:px-4" aria-label="Páginas do relatório">
           {([['dashboard', 'Dashboard'], ['estoque', 'Estoque'], ['movimentacoes', 'Movimentações'], ['compras', 'Compras'], ['notas', 'Notas fiscais']] as [Tab, string][]).map(([t, label]) => (
             <button key={t} onClick={() => setTab(t)}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-[#0F6CBD] text-white' : 'bg-[var(--ec-surface2)] text-[var(--ec-muted)]'}`}>
+              className={`shrink-0 border-b-2 px-0.5 pb-2 pt-2 text-[13px] ${
+                tab === t
+                  ? 'border-[#118DFF] font-semibold text-[var(--ec-text)]'
+                  : 'border-transparent text-[var(--ec-muted)] hover:text-[var(--ec-text)]'
+              }`}>
               {label}
             </button>
           ))}
         </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-4 px-3 py-4 sm:px-4">
-        {error && <div className="rounded-xl bg-rose-100 px-4 py-3 text-sm font-semibold text-rose-800">{error}<button className="ml-3 underline" onClick={() => setError('')}>fechar</button></div>}
-        {notice && <div className="rounded-xl bg-emerald-100 px-4 py-3 text-sm font-semibold text-emerald-800">{notice}</div>}
+      <main className="mx-auto max-w-[1280px] space-y-2.5 px-3 py-3 sm:px-4">
+        {error && <div className="rounded-[2px] border border-[#E8B4B8] bg-[#FDF3F4] px-3 py-2 text-[13px] text-[#8E0C18] dark:bg-[#3B1D20] dark:text-[#F3B8BE]">{error}<button className="ml-3 underline" onClick={() => setError('')}>fechar</button></div>}
+        {notice && <div className="rounded-[2px] border border-[#A7D7AE] bg-[#F1FAF2] px-3 py-2 text-[13px] text-[#0B5A12] dark:bg-[#17301B] dark:text-[#A7D7AE]">{notice}</div>}
         {!dash && !error && <p className="py-10 text-center text-[var(--ec-muted)]">Carregando…</p>}
 
         {dash && tab === 'dashboard' && (
           <>
-            <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-              <KpiCard label="Valor em estoque" value={brl(dash.stockValue)}
-                sub={`${dash.totalItems} itens cadastrados`} color={PBI.blue}
-                delta={prev ? pctChange(dash.stockValue, prev.stockValue) : null}
-                deltaLabel="vs 14 dias atrás" spark={stockSpark} />
-              <KpiCard label="Compras do mês" value={brl(dash.purchasesMonth)}
-                sub={`${dash.purchasesMonthCount} pedidos`} color={PBI.orange}
-                delta={prev && cur14 ? pctChange(cur14.purchases, prev.purchases) : null}
-                deltaLabel="14d vs 14d anteriores" spark={dash.purchasesDaily} />
-              <KpiCard label="Entradas do mês" value={brl(dash.entriesMonthValue)}
-                sub="recebimento de mercadoria" color={PBI.teal}
-                delta={prev && cur14 ? pctChange(cur14.entriesValue, prev.entriesValue) : null}
-                deltaLabel="14d vs 14d anteriores" spark={chartData.map((c: any) => c.a)} />
-              <KpiCard label="Saídas do mês" value={brl(dash.exitsMonthValue)}
-                sub="expedição + e-commerce" color={PBI.purple}
-                delta={prev && cur14 ? pctChange(cur14.exitsValue, prev.exitsValue) : null}
-                deltaLabel="14d vs 14d anteriores" spark={chartData.map((c: any) => c.b)} />
-              <KpiCard label="Abaixo do mínimo" value={String(dash.belowMin.length)}
-                sub={dash.belowMin.length ? 'precisa comprar' : 'tudo ok'}
-                color={dash.belowMin.length ? PBI.red : PBI.green} />
+            {/* título do relatório + segmentadores */}
+            <section className={cardCls}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                <h2 className="text-lg font-semibold leading-tight">Estoque, compras e movimentações</h2>
+                <p className="text-xs text-[var(--ec-muted)]">
+                  Atualizado em {new Date().toLocaleDateString('pt-BR')} · dados fictícios de simulação
+                </p>
+              </div>
+              <div className="mt-2.5 grid gap-x-6 gap-y-2 border-t border-[var(--ec-grid)] pt-2.5 md:grid-cols-[1fr_auto_auto]">
+                <Slicer title="Categoria" value={repCategory} onChange={setRepCategory}
+                  options={[{ value: '', label: 'Todas' },
+                    ...Object.entries(CATEGORIES).map(([v, l]) => ({ value: v, label: l }))]} />
+                <Slicer title="Tipo de movimentação" value={repType} onChange={setRepType}
+                  options={[
+                    { value: '', label: 'Todas' },
+                    { value: 'entrada', label: 'Entradas' },
+                    { value: 'saida_entrega', label: 'Saídas p/ entrega' },
+                    { value: 'saida_ecommerce', label: 'Saídas e-commerce' },
+                  ]} />
+                <Slicer title="Período" value={repDays} onChange={setRepDays}
+                  options={[
+                    { value: '7', label: '7 dias' },
+                    { value: '14', label: '14 dias' },
+                    { value: '30', label: '30 dias' },
+                  ]} />
+              </div>
             </section>
 
-            {dash.invoicesMonth && (
-              <section className={`${cardCls} flex flex-wrap items-center justify-between gap-3`}>
-                <div>
-                  <h2 className="font-extrabold">🧾 Notas fiscais de entrada — mês</h2>
-                  <p className="mt-1 text-sm text-[var(--ec-muted)]">
-                    Chegaram <strong className="text-[var(--ec-text)]">{dash.invoicesMonth.arrived}</strong> ·{' '}
-                    entrada lançada <strong className="text-emerald-600">{dash.invoicesMonth.entered}</strong> ({brl(dash.invoicesMonth.enteredValue)}) ·{' '}
-                    aguardando <strong className={dash.invoicesMonth.awaiting ? 'text-amber-600' : ''}>{dash.invoicesMonth.awaiting}</strong>
-                  </p>
-                </div>
-                <button onClick={() => setTab('notas')} className="rounded-lg bg-[#0F6CBD] px-4 py-2.5 font-bold text-white">Ver levantamento</button>
-              </section>
-            )}
+            <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+              <KpiCard label="Valor em estoque" value={brl(repStockValue)}
+                sub={`${repItems.length} itens${repCategory ? ` · ${CATEGORIES[repCategory]}` : ' cadastrados'}`} />
+              <KpiCard label={`Compras (${periodLabel})`} value={brl(purchasesValue)}
+                sub={`${purchasesCount} pedidos`}
+                delta={hasPrev ? pctChange(purchasesValue, purchasesPrev) : null} deltaLabel={deltaLabel} />
+              <KpiCard label={`Entradas (${periodLabel})`} value={brl(entriesValue)}
+                sub="recebimento de mercadoria"
+                delta={hasPrev ? pctChange(entriesValue, entriesPrev) : null} deltaLabel={deltaLabel} />
+              <KpiCard label={`Saídas (${periodLabel})`} value={brl(exitsValue)}
+                sub="expedição + e-commerce"
+                delta={hasPrev ? pctChange(exitsValue, exitsPrev) : null} deltaLabel={deltaLabel} />
+              <KpiCard label="Itens abaixo do mínimo" value={String(repBelowMin.length)}
+                sub={repBelowMin.length ? 'precisa comprar' : 'nenhum item crítico'} />
+            </section>
 
-            {dash.belowMin.length > 0 && (
-              <section className={`${cardCls} border-amber-300`}>
-                <h2 className="font-extrabold">⚠️ Abaixo do estoque mínimo</h2>
-                <ul className="mt-2 divide-y divide-[var(--ec-border)]">
-                  {dash.belowMin.map((i: any) => (
-                    <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                      <span><strong>{i.name}</strong><br /><span className="text-[var(--ec-muted)]">saldo {num(i.balance)} {i.unit} · mínimo {num(i.minStock)} {i.unit} · faltam {num(i.missing)} {i.unit}</span></span>
-                      <button onClick={() => suggestPurchase(i)} className="rounded-lg bg-[#0F6CBD] px-3 py-2 font-bold text-white">Sugerir compra</button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            <ChartCard title="Entradas x saídas — últimos 14 dias" subtitle="Valor movimentado por dia (R$)"
-              legend={<Legend items={[
-                { label: 'Entradas', color: PBI.teal },
-                { label: 'Saídas', color: PBI.blue },
-                { label: 'Líquido do dia', color: PBI.purple, line: true },
-              ]} />}>
-              <GroupedColumnsLine data={chartData}
-                aName="Entradas" bName="Saídas" lineName="Líquido"
-                aColor={PBI.teal} bColor={PBI.blue} lineColor={PBI.purple}
-                format={brl} formatAxis={compactBRL} />
-            </ChartCard>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <ChartCard title="Valor em estoque por categoria" subtitle="Saldo × custo médio de cada item">
+            <div className="grid gap-2.5 xl:grid-cols-3">
+              <ChartCard className="xl:col-span-2"
+                title="Entradas e saídas por dia"
+                subtitle={`Valor movimentado (R$) · ${periodLabel}`}
+                legend={<Legend items={[
+                  { label: 'Entradas', color: PBI.blue },
+                  { label: 'Saídas', color: PBI.orange },
+                ]} />}>
+                <GroupedColumns data={chartData}
+                  aName="Entradas" bName="Saídas"
+                  aColor={PBI.blue} bColor={PBI.orange}
+                  format={brl} formatAxis={compactBRL} />
+              </ChartCard>
+              <ChartCard title="Valor em estoque por categoria"
+                subtitle="Clique numa categoria para filtrar o relatório">
                 <Donut centerLabel="em estoque" format={brl}
+                  onSelect={(label) => {
+                    const entry = Object.entries(CATEGORIES).find(([, l]) => l === label)
+                    setRepCategory(entry && repCategory !== entry[0] ? entry[0] : '')
+                  }}
                   data={(dash.stockByCategory || []).map((r: any, i: number) => ({
                     label: CATEGORIES[r.category] || r.category,
                     value: r.value,
@@ -267,39 +326,145 @@ export default function App() {
                     sub: `${r.items} ${r.items === 1 ? 'item' : 'itens'}`,
                   }))} />
               </ChartCard>
-              <ChartCard title="Itens mais movimentados no mês" subtitle="Quantidade total movimentada (entradas + saídas)">
-                <RankedBars colorful data={dash.topItems.map((t: any) => ({
+            </div>
+
+            <div className="grid gap-2.5 lg:grid-cols-2">
+              <ChartCard title="Itens mais movimentados"
+                subtitle={`Quantidade movimentada · ${periodLabel}`}>
+                <RankedBars data={topRows.map((t: any) => ({
                   label: t.item.name,
-                  sub: `${CATEGORIES[t.item.category]} · ${brl(t.qty * t.item.avgCost)} movimentados`,
+                  sub: CATEGORIES[t.item.category],
                   value: t.qty,
                   display: `${num(t.qty)} ${t.item.unit}`,
-                  title: `${t.item.name}: ${num(t.qty)} ${t.item.unit} (${brl(t.qty * t.item.avgCost)})`,
+                  title: `${t.item.name}: ${num(t.qty)} ${t.item.unit} (${brl(t.value)})`,
+                }))} />
+              </ChartCard>
+              <ChartCard title="Compras por fornecedor"
+                subtitle={`Valor dos pedidos · ${periodLabel}`}>
+                <RankedBars data={supplierRows.map((r: any) => ({
+                  label: r.supplierName.replace(' (fictícia)', ''),
+                  sub: `${r.count} ${r.count === 1 ? 'pedido' : 'pedidos'}${purchasesValue ? ` · ${Math.round((r.total / purchasesValue) * 100)}%` : ''}`,
+                  value: r.total,
+                  display: brl(r.total),
+                  title: `${r.supplierName}: ${brl(r.total)} em ${r.count} pedidos`,
                 }))} />
               </ChartCard>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-2">
-              <ChartCard title="Compras por fornecedor" subtitle="Últimos 30 dias · pedidos não cancelados">
-                <RankedBars colorful data={(dash.purchasesBySupplier || []).map((s: any) => ({
-                  label: s.supplierName.replace(' (fictícia)', ''),
-                  sub: `${s.count} ${s.count === 1 ? 'pedido' : 'pedidos'}${supplierTotal ? ` · ${Math.round((s.total / supplierTotal) * 100)}% do total` : ''}`,
-                  value: s.total,
-                  display: brl(s.total),
-                  title: `${s.supplierName}: ${brl(s.total)} em ${s.count} pedidos`,
-                }))} />
-              </ChartCard>
-              <ChartCard title="Pedidos aguardando recebimento" subtitle="Aprovados ou a caminho">
-                {dash.awaitingOrders.length === 0 && <p className="mt-2 text-sm text-[var(--ec-muted)]">Nenhum pedido a caminho.</p>}
-                <ul className="mt-2 space-y-2 text-sm">
-                  {dash.awaitingOrders.map((o: any) => (
-                    <li key={o.id} className="flex flex-wrap justify-between gap-2">
-                      <span><strong>PC-{o.number}</strong> · {meta.items.find((i: any) => i.id === o.itemId)?.name}</span>
-                      <span className="text-[var(--ec-muted)]">previsão {dateBR(o.expectedAt)} · {brl(o.total)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </ChartCard>
+            <div className="grid gap-2.5 lg:grid-cols-2">
+              <section className={cardCls}>
+                <h2 className="text-[13px] font-semibold">Itens abaixo do estoque mínimo</h2>
+                {repBelowMin.length === 0 && (
+                  <p className="mt-1 text-xs text-[var(--ec-muted)]">Nenhum item abaixo do mínimo no filtro atual.</p>
+                )}
+                <table className="mt-1 w-full text-left text-xs">
+                  <tbody className="divide-y divide-[var(--ec-grid)]">
+                    {repBelowMin.map((i: any) => (
+                      <tr key={i.id}>
+                        <td className="py-1.5 pr-2">
+                          <span className="font-semibold">{i.name}</span>
+                          <span className="block text-[var(--ec-muted)]">
+                            saldo {num(i.balance)} {i.unit} · mínimo {num(i.minStock)} {i.unit} · faltam {num(i.minStock - i.balance)} {i.unit}
+                          </span>
+                        </td>
+                        <td className="py-1.5 text-right">
+                          <button onClick={() => suggestPurchase(i)}
+                            className="rounded-[2px] border border-[var(--ec-border)] px-2 py-1 font-semibold hover:bg-[var(--ec-surface2)]">
+                            Sugerir compra
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className={cardCls}>
+                <h2 className="text-[13px] font-semibold">Pedidos aguardando recebimento</h2>
+                {dash.awaitingOrders.length === 0 && (
+                  <p className="mt-1 text-xs text-[var(--ec-muted)]">Nenhum pedido a caminho.</p>
+                )}
+                <table className="mt-1 w-full text-left text-xs">
+                  <tbody className="divide-y divide-[var(--ec-grid)]">
+                    {dash.awaitingOrders.map((o: any) => (
+                      <tr key={o.id}>
+                        <td className="py-1.5 pr-2">
+                          <span className="font-semibold">PC-{o.number}</span> · {meta.items.find((i: any) => i.id === o.itemId)?.name}
+                        </td>
+                        <td className="whitespace-nowrap py-1.5 pr-2 text-[var(--ec-muted)]">previsão {dateBR(o.expectedAt)}</td>
+                        <td className="whitespace-nowrap py-1.5 text-right font-semibold [font-variant-numeric:tabular-nums]">{brl(o.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {dash.invoicesMonth && (
+                  <p className="mt-2 border-t border-[var(--ec-grid)] pt-2 text-xs text-[var(--ec-muted)]">
+                    Notas fiscais de entrada no mês: chegaram{' '}
+                    <strong className="text-[var(--ec-text)]">{dash.invoicesMonth.arrived}</strong> · entrada lançada{' '}
+                    <strong className="text-[var(--ec-text)]">{dash.invoicesMonth.entered}</strong> ({brl(dash.invoicesMonth.enteredValue)}) · aguardando{' '}
+                    <strong className={dash.invoicesMonth.awaiting ? 'text-[#B26A00]' : 'text-[var(--ec-text)]'}>{dash.invoicesMonth.awaiting}</strong>{' '}
+                    <button onClick={() => setTab('notas')} className="font-semibold text-[var(--ec-accent-dark)] underline">
+                      Ver levantamento
+                    </button>
+                  </p>
+                )}
+              </section>
             </div>
+
+            <section className={cardCls}>
+              <h2 className="text-[13px] font-semibold">Itens em estoque</h2>
+              <p className="text-[11px] text-[var(--ec-muted)]">
+                Saldo, estoque mínimo e valor em estoque{repCategory ? ` · ${CATEGORIES[repCategory]}` : ''}
+              </p>
+              <div className="mt-1 overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--ec-border)] text-[var(--ec-muted)]">
+                      <th className="py-1.5 pr-3 font-semibold">Item</th>
+                      <th className="py-1.5 pr-3 font-semibold">Categoria</th>
+                      <th className="py-1.5 pr-3 text-right font-semibold">Saldo</th>
+                      <th className="py-1.5 pr-3 text-right font-semibold">Mínimo</th>
+                      <th className="py-1.5 pr-3 text-right font-semibold">Custo médio</th>
+                      <th className="py-1.5 pr-3 font-semibold">Valor em estoque</th>
+                      <th className="py-1.5 font-semibold">Situação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--ec-grid)]">
+                    {matrixRows.map((i: any) => (
+                      <tr key={i.id} className="hover:bg-[var(--ec-surface2)]">
+                        <td className="py-1.5 pr-3">
+                          <span className="font-semibold">{i.name}</span>
+                          <span className="block text-[11px] text-[var(--ec-muted)]">{i.code}</span>
+                        </td>
+                        <td className="py-1.5 pr-3">{CATEGORIES[i.category]}</td>
+                        <td className={`py-1.5 pr-3 text-right [font-variant-numeric:tabular-nums] ${i.belowMin ? 'font-semibold text-[#C50F1F]' : ''}`}>
+                          {num(i.balance)} {i.unit}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right [font-variant-numeric:tabular-nums]">{num(i.minStock)} {i.unit}</td>
+                        <td className="py-1.5 pr-3 text-right [font-variant-numeric:tabular-nums]">{brl(i.avgCost)}</td>
+                        <td className="relative min-w-36 py-1.5 pr-3">
+                          <span className="absolute inset-y-[3px] left-0 bg-[#CFE4F7] dark:bg-[#1B3A57]"
+                            style={{ width: `${Math.max(2, (i.stockValue / matrixMax) * 100)}%` }} />
+                          <span className="relative font-semibold [font-variant-numeric:tabular-nums]">{brl(i.stockValue)}</span>
+                        </td>
+                        <td className={`py-1.5 font-semibold ${i.belowMin ? 'text-[#C50F1F]' : 'text-[#107C10]'}`}>
+                          {i.belowMin ? 'Abaixo do mínimo' : 'OK'}
+                        </td>
+                      </tr>
+                    ))}
+                    {matrixRows.length === 0 && (
+                      <tr><td colSpan={7} className="py-3 text-[var(--ec-muted)]">Nenhum item no filtro atual.</td></tr>
+                    )}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-[var(--ec-border)] font-semibold">
+                      <td className="py-1.5 pr-3" colSpan={5}>Total</td>
+                      <td className="py-1.5 pr-3 [font-variant-numeric:tabular-nums]">{brl(repStockValue)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
           </>
         )}
 
@@ -321,16 +486,16 @@ export default function App() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-bold text-[var(--ec-muted)]">{i.code} · {CATEGORIES[i.category]}</p>
-                      <h3 className="font-extrabold leading-snug">{i.name}</h3>
+                      <h3 className="text-[13px] font-semibold leading-snug">{i.name}</h3>
                     </div>
-                    {i.belowMin && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-xs font-extrabold text-amber-800">ABAIXO DO MÍN.</span>}
+                    {i.belowMin && <span className="shrink-0 rounded-[2px] bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">ABAIXO DO MÍN.</span>}
                   </div>
-                  <p className="mt-2 text-2xl font-extrabold">{num(i.balance)} <span className="text-sm font-bold text-[var(--ec-muted)]">{i.unit}</span></p>
+                  <p className="mt-2 text-2xl font-semibold">{num(i.balance)} <span className="text-sm font-bold text-[var(--ec-muted)]">{i.unit}</span></p>
                   <p className="text-xs text-[var(--ec-muted)]">mínimo {num(i.minStock)} {i.unit} · custo médio {brl(i.avgCost)}/{i.unit} · em estoque {brl(i.stockValue)}</p>
-                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--ec-surface2)]">
+                  <div className="mt-2 h-2 bg-[var(--ec-surface2)]">
                     <div className={`h-full ${i.belowMin ? 'bg-amber-500' : 'bg-[#0F6CBD]'}`} style={{ width: `${Math.min(100, (i.balance / (i.minStock * 2)) * 100)}%` }} />
                   </div>
-                  {i.belowMin && <button onClick={() => suggestPurchase(i)} className="mt-3 w-full rounded-lg bg-[#0F6CBD] py-2 font-bold text-white">Sugerir compra</button>}
+                  {i.belowMin && <button onClick={() => suggestPurchase(i)} className="mt-3 w-full rounded-[2px] bg-[#0F6CBD] py-2 font-bold text-white">Sugerir compra</button>}
                 </article>
               ))}
               {items.length === 0 && <p className="text-[var(--ec-muted)]">Nenhum item com esse filtro.</p>}
@@ -341,7 +506,7 @@ export default function App() {
         {tab === 'movimentacoes' && (
           <>
             <section className={cardCls}>
-              <h2 className="font-extrabold">Registrar movimentação</h2>
+              <h2 className="text-[13px] font-semibold">Registrar movimentação</h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                 <select className={inputCls} value={movForm.itemId} onChange={(e) => setMovForm({ ...movForm, itemId: e.target.value })}>
                   <option value="">Escolha o item…</option>
@@ -352,7 +517,7 @@ export default function App() {
                 </select>
                 <input className={inputCls} type="number" placeholder={movForm.type === 'ajuste' ? 'Qtd (com sinal)' : 'Quantidade'} value={movForm.qty} onChange={(e) => setMovForm({ ...movForm, qty: e.target.value })} />
                 <input className={inputCls} placeholder="Motivo (ex.: carregamento p/ entrega)" value={movForm.reason} onChange={(e) => setMovForm({ ...movForm, reason: e.target.value })} />
-                <button onClick={submitMovement} className="rounded-lg bg-[#0F6CBD] py-2.5 font-extrabold text-white">Registrar</button>
+                <button onClick={submitMovement} className="rounded-[2px] bg-[#0F6CBD] py-2 text-[13px] font-semibold text-white">Registrar</button>
               </div>
               <p className="mt-2 text-xs text-[var(--ec-muted)]">Saída maior que o saldo é bloqueada. Ajuste aceita quantidade negativa (inventário/avaria).</p>
             </section>
@@ -388,14 +553,14 @@ export default function App() {
         {tab === 'compras' && (
           <>
             <section className={cardCls}>
-              <h2 className="font-extrabold">Novo pedido de compra</h2>
+              <h2 className="text-[13px] font-semibold">Novo pedido de compra</h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                 <select className={inputCls} value={orderForm.itemId} onChange={(e) => {
                   const item = meta.items.find((i: any) => i.id === e.target.value)
                   setOrderForm({ ...orderForm, itemId: e.target.value, unitPrice: item ? String(item.avgCost) : orderForm.unitPrice })
                 }}>
                   <option value="">Escolha o item…</option>
-                  {meta.items.map((i: any) => <option key={i.id} value={i.id}>{i.name}{i.balance < i.minStock ? ' ⚠️' : ''}</option>)}
+                  {meta.items.map((i: any) => <option key={i.id} value={i.id}>{i.name}{i.balance < i.minStock ? '' : ''}</option>)}
                 </select>
                 <select className={inputCls} value={orderForm.supplierId} onChange={(e) => setOrderForm({ ...orderForm, supplierId: e.target.value })}>
                   <option value="">Fornecedor…</option>
@@ -403,7 +568,7 @@ export default function App() {
                 </select>
                 <input className={inputCls} type="number" placeholder="Quantidade" value={orderForm.qty} onChange={(e) => setOrderForm({ ...orderForm, qty: e.target.value })} />
                 <input className={inputCls} type="number" step="0.01" placeholder="Preço unit. (R$)" value={orderForm.unitPrice} onChange={(e) => setOrderForm({ ...orderForm, unitPrice: e.target.value })} />
-                <button onClick={submitOrder} className="rounded-lg bg-[#0F6CBD] py-2.5 font-extrabold text-white">
+                <button onClick={submitOrder} className="rounded-[2px] bg-[#0F6CBD] py-2 text-[13px] font-semibold text-white">
                   Criar pedido{orderForm.qty && orderForm.unitPrice ? ` · ${brl(Number(orderForm.qty) * Number(orderForm.unitPrice))}` : ''}
                 </button>
               </div>
@@ -420,19 +585,19 @@ export default function App() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-bold text-[var(--ec-muted)]">PC-{o.number} · criado {dateBR(o.createdAt)}</p>
-                      <h3 className="font-extrabold leading-snug">{o.itemName}</h3>
+                      <h3 className="text-[13px] font-semibold leading-snug">{o.itemName}</h3>
                       <p className="text-xs text-[var(--ec-muted)]">{o.supplierName}</p>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-extrabold ${ORDER_COLOR[o.status]}`}>{ORDER_LABEL[o.status]}</span>
+                    <span className={`shrink-0 rounded-[2px] px-2 py-1 text-xs font-semibold ${ORDER_COLOR[o.status]}`}>{ORDER_LABEL[o.status]}</span>
                   </div>
                   <p className="mt-2 text-sm">{num(o.qty)} {o.unit} × {brl(o.unitPrice)} = <strong>{brl(o.total)}</strong></p>
                   <p className="text-xs text-[var(--ec-muted)]">previsão {dateBR(o.expectedAt)}{o.receivedAt ? ` · recebido ${dateBR(o.receivedAt)}` : ''}</p>
                   {o.status !== 'recebido' && o.status !== 'cancelado' && (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {o.status === 'pendente' && <button onClick={() => changeOrderStatus(o.id, 'aprovado')} className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-bold text-white">Aprovar</button>}
-                      {o.status === 'aprovado' && <button onClick={() => changeOrderStatus(o.id, 'aguardando_entrega')} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">Marcar a caminho</button>}
-                      <button onClick={() => changeOrderStatus(o.id, 'recebido')} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white">Receber (entra no estoque)</button>
-                      <button onClick={() => changeOrderStatus(o.id, 'cancelado')} className="rounded-lg bg-[var(--ec-surface2)] px-3 py-2 text-sm font-bold">Cancelar</button>
+                      {o.status === 'pendente' && <button onClick={() => changeOrderStatus(o.id, 'aprovado')} className="rounded-[2px] bg-sky-600 px-3 py-2 text-sm font-bold text-white">Aprovar</button>}
+                      {o.status === 'aprovado' && <button onClick={() => changeOrderStatus(o.id, 'aguardando_entrega')} className="rounded-[2px] bg-violet-600 px-3 py-2 text-sm font-bold text-white">Marcar a caminho</button>}
+                      <button onClick={() => changeOrderStatus(o.id, 'recebido')} className="rounded-[2px] bg-emerald-600 px-3 py-2 text-sm font-bold text-white">Receber (entra no estoque)</button>
+                      <button onClick={() => changeOrderStatus(o.id, 'cancelado')} className="rounded-[2px] bg-[var(--ec-surface2)] px-3 py-2 text-sm font-bold">Cancelar</button>
                     </div>
                   )}
                 </article>
@@ -445,12 +610,12 @@ export default function App() {
         {tab === 'notas' && invoices && (
           <>
             <section className={cardCls}>
-              <h2 className="font-extrabold">Levantamento de notas fiscais de entrada</h2>
+              <h2 className="text-[13px] font-semibold">Levantamento de notas fiscais de entrada</h2>
               <p className="text-xs text-[var(--ec-muted)]">Só entrada: quantas NFs chegaram, de quais produtos, quanto chegou e quantas já deram entrada no estoque.</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {([['week', 'Semana atual'], ['month', 'Mês atual'], ['custom', 'Período']] as [string, string][]).map(([p, label]) => (
                   <button key={p} onClick={() => setInvPeriod(p)}
-                    className={`rounded-full px-4 py-2 text-sm font-bold ${invPeriod === p ? 'bg-[#0F6CBD] text-white' : 'bg-[var(--ec-surface2)] text-[var(--ec-muted)]'}`}>
+                    className={`rounded-[2px] px-4 py-2 text-sm font-bold ${invPeriod === p ? 'bg-[#0F6CBD] text-white' : 'bg-[var(--ec-surface2)] text-[var(--ec-muted)]'}`}>
                     {label}
                   </button>
                 ))}
@@ -481,7 +646,7 @@ export default function App() {
 
             <div className="grid gap-4 lg:grid-cols-2">
               <section className={cardCls}>
-                <h2 className="font-extrabold">Quanto chegou de cada produto</h2>
+                <h2 className="text-[13px] font-semibold">Quanto chegou de cada produto</h2>
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead><tr className="text-xs uppercase text-[var(--ec-muted)]">
@@ -492,8 +657,8 @@ export default function App() {
                       {invoices.byProduct.map((r: any, i: number) => (
                         <tr key={r.itemId}>
                           <td className="py-2 pr-2">{r.itemName}
-                            <span className="mt-1 block h-1.5 w-full max-w-40 overflow-hidden rounded-full bg-[var(--ec-surface2)]">
-                              <span className="block h-full rounded-full"
+                            <span className="mt-1 block h-1.5 w-full max-w-40 overflow-hidden rounded-[2px] bg-[var(--ec-surface2)]">
+                              <span className="block h-full rounded-[2px]"
                                 style={{
                                   width: `${Math.max(3, (r.value / Math.max(1, ...invoices.byProduct.map((x: any) => x.value))) * 100)}%`,
                                   background: PBI_PALETTE[i % PBI_PALETTE.length],
@@ -545,7 +710,7 @@ export default function App() {
             </ChartCard>
 
             <section className={cardCls}>
-              <h2 className="font-extrabold">Registrar NF que chegou</h2>
+              <h2 className="text-[13px] font-semibold">Registrar NF que chegou</h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <input className={inputCls} placeholder="Número da NF" value={invForm.number} onChange={(e) => setInvForm({ ...invForm, number: e.target.value })} />
                 <select className={inputCls} value={invForm.supplierId} onChange={(e) => setInvForm({ ...invForm, supplierId: e.target.value })}>
@@ -580,15 +745,15 @@ export default function App() {
                     }} />
                     {invForm.items.length > 1 && (
                       <button onClick={() => setInvForm({ ...invForm, items: invForm.items.filter((_, i) => i !== idx) })}
-                        className="shrink-0 rounded-lg bg-[var(--ec-surface2)] px-3 font-bold">✕</button>
+                        className="shrink-0 rounded-[2px] bg-[var(--ec-surface2)] px-3 font-bold">✕</button>
                     )}
                   </div>
                 </div>
               ))}
               <div className="mt-3 flex flex-wrap gap-2">
                 <button onClick={() => setInvForm({ ...invForm, items: [...invForm.items, { itemId: '', qty: '', unitPrice: '' }] })}
-                  className="rounded-lg bg-[var(--ec-surface2)] px-4 py-2.5 font-bold">+ Adicionar item</button>
-                <button onClick={submitInvoice} className="rounded-lg bg-[#0F6CBD] px-4 py-2.5 font-extrabold text-white">
+                  className="rounded-[2px] bg-[var(--ec-surface2)] px-4 py-2.5 font-bold">+ Adicionar item</button>
+                <button onClick={submitInvoice} className="rounded-[2px] bg-[#0F6CBD] px-3 py-1.5 text-[13px] font-semibold text-white">
                   Registrar NF{invForm.items.some((l) => l.qty && l.unitPrice)
                     ? ` · ${brl(invForm.items.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0), 0))}` : ''}
                 </button>
@@ -602,20 +767,20 @@ export default function App() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-bold text-[var(--ec-muted)]">chegou {dateBR(inv.arrivedAt)}{inv.orderNumber ? ` · PC-${inv.orderNumber}` : ''}</p>
-                      <h3 className="font-extrabold leading-snug">NF {inv.number}</h3>
+                      <h3 className="text-[13px] font-semibold leading-snug">NF {inv.number}</h3>
                       <p className="text-xs text-[var(--ec-muted)]">{inv.supplierName}</p>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-extrabold ${INVOICE_COLOR[inv.status]}`}>{INVOICE_LABEL[inv.status]}</span>
+                    <span className={`shrink-0 rounded-[2px] px-2 py-1 text-xs font-semibold ${INVOICE_COLOR[inv.status]}`}>{INVOICE_LABEL[inv.status]}</span>
                   </div>
                   <p className="mt-2 text-sm">{inv.items.length} {inv.items.length === 1 ? 'item' : 'itens'} · <strong>{brl(inv.total)}</strong></p>
                   {inv.enteredAt && <p className="text-xs text-[var(--ec-muted)]">entrada lançada em {dateBR(inv.enteredAt)}</p>}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button onClick={() => setOpenInvoice(openInvoice === inv.id ? '' : inv.id)}
-                      className="rounded-lg bg-[var(--ec-surface2)] px-3 py-2 text-sm font-bold">
+                      className="rounded-[2px] bg-[var(--ec-surface2)] px-3 py-2 text-sm font-bold">
                       {openInvoice === inv.id ? 'Esconder itens' : 'Ver itens'}
                     </button>
                     {inv.status === 'aguardando_entrada' && (
-                      <button onClick={() => enterInvoice(inv)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white">
+                      <button onClick={() => enterInvoice(inv)} className="rounded-[2px] bg-emerald-600 px-3 py-2 text-sm font-bold text-white">
                         Dar entrada no estoque
                       </button>
                     )}

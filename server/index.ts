@@ -167,6 +167,32 @@ app.get('/api/dashboard', (_req, res) => {
     store.orders
       .filter((o) => o.status !== 'cancelado' && o.createdAt.slice(0, 10) === c.date)
       .reduce((s, o) => s + o.total, 0)))
+  // séries diárias dos últimos 30 dias p/ os segmentadores do relatório
+  // (categoria / tipo de movimentação / período) filtrarem os visuais no front
+  const movDaily: { date: string; itemId: string; category: string; type: MovementType; qty: number; value: number }[] = []
+  for (const m of store.movements) {
+    if (m.createdAt < since30 || m.type === 'ajuste') continue
+    const item = itemById(m.itemId)
+    if (!item) continue
+    movDaily.push({
+      date: m.createdAt.slice(0, 10), itemId: m.itemId, category: item.category,
+      type: m.type, qty: Math.abs(m.qty),
+      value: Math.round(Math.abs(m.qty) * item.avgCost),
+    })
+  }
+  const ordersDaily: { date: string; category: string; supplierName: string; total: number; count: number }[] = []
+  const ordersDailyMap = new Map<string, { date: string; category: string; supplierName: string; total: number; count: number }>()
+  for (const o of store.orders) {
+    if (o.createdAt < since30 || o.status === 'cancelado') continue
+    const category = itemById(o.itemId)?.category || 'Outros'
+    const supplierName = store.suppliers.find((s) => s.id === o.supplierId)?.name || o.supplierId
+    const key = `${o.createdAt.slice(0, 10)}|${category}|${supplierName}`
+    const row = ordersDailyMap.get(key) || { date: o.createdAt.slice(0, 10), category, supplierName, total: 0, count: 0 }
+    row.total += o.total
+    row.count += 1
+    ordersDailyMap.set(key, row)
+  }
+  ordersDaily.push(...[...ordersDailyMap.values()].map((r) => ({ ...r, total: Math.round(r.total) })))
   res.json({
     invoicesMonth: {
       arrived: invMonth.arrived, entered: invMonth.entered,
@@ -194,6 +220,7 @@ app.get('/api/dashboard', (_req, res) => {
       stockValue: Math.round(stockValue - netValue(last14Movs)),
     },
     stockByCategory, purchasesBySupplier, purchasesDaily,
+    movDaily, ordersDaily,
     chart, topItems, awaitingOrders: awaiting,
   })
 })
