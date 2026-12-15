@@ -23,7 +23,14 @@ const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 
 const dateBR = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
 const dateTimeBR = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
-type Tab = 'dashboard' | 'estoque' | 'movimentacoes' | 'compras'
+const INVOICE_LABEL: Record<string, string> = {
+  aguardando_entrada: 'Aguardando entrada', entrada_lancada: 'Entrada lançada',
+}
+const INVOICE_COLOR: Record<string, string> = {
+  aguardando_entrada: 'bg-amber-100 text-amber-800', entrada_lancada: 'bg-emerald-100 text-emerald-800',
+}
+
+type Tab = 'dashboard' | 'estoque' | 'movimentacoes' | 'compras' | 'notas'
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
@@ -32,6 +39,7 @@ export default function App() {
   const [items, setItems] = useState<any[]>([])
   const [movements, setMovements] = useState<any[]>([])
   const [orders, setOrders] = useState<any[]>([])
+  const [invoices, setInvoices] = useState<any>(null)
   const [meta, setMeta] = useState<any>({ items: [], suppliers: [] })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -42,23 +50,33 @@ export default function App() {
   const [movType, setMovType] = useState('')
   const [movDays, setMovDays] = useState('30')
   const [orderStatus, setOrderStatus] = useState('')
+  const [invPeriod, setInvPeriod] = useState('month')
+  const [invFrom, setInvFrom] = useState('')
+  const [invTo, setInvTo] = useState('')
+  const [openInvoice, setOpenInvoice] = useState('')
 
   const [movForm, setMovForm] = useState({ itemId: '', type: 'entrada', qty: '', reason: '' })
   const [orderForm, setOrderForm] = useState({ supplierId: '', itemId: '', qty: '', unitPrice: '' })
+  const [invForm, setInvForm] = useState<{ number: string; supplierId: string; arrivedAt: string; orderId: string; items: { itemId: string; qty: string; unitPrice: string }[] }>(
+    { number: '', supplierId: '', arrivedAt: '', orderId: '', items: [{ itemId: '', qty: '', unitPrice: '' }] },
+  )
 
   const load = useCallback(async () => {
     try {
-      const [d, it, mv, od, mt] = await Promise.all([
+      const invParams = invPeriod === 'custom' && invFrom && invTo
+        ? `?period=custom&from=${invFrom}&to=${invTo}` : `?period=${invPeriod === 'custom' ? 'month' : invPeriod}`
+      const [d, it, mv, od, mt, inv] = await Promise.all([
         api.dashboard(),
         api.items(`?search=${encodeURIComponent(search)}&category=${category}${onlyBelow ? '&belowMin=1' : ''}`),
         api.movements(`?type=${movType}&days=${movDays}`),
         api.orders(orderStatus ? `?status=${orderStatus}` : ''),
         api.meta(),
+        api.invoices(invParams),
       ])
-      setDash(d); setItems(it.items); setMovements(mv.movements); setOrders(od.orders); setMeta(mt)
+      setDash(d); setItems(it.items); setMovements(mv.movements); setOrders(od.orders); setMeta(mt); setInvoices(inv)
       setError('')
     } catch (e: any) { setError(e.message) }
-  }, [search, category, onlyBelow, movType, movDays, orderStatus])
+  }, [search, category, onlyBelow, movType, movDays, orderStatus, invPeriod, invFrom, invTo])
 
   useEffect(() => { load() }, [load])
 
@@ -99,6 +117,28 @@ export default function App() {
     } catch (e: any) { setError(e.message) }
   }
 
+  const submitInvoice = async () => {
+    try {
+      const r = await api.createInvoice({
+        number: invForm.number, supplierId: invForm.supplierId,
+        arrivedAt: invForm.arrivedAt || undefined,
+        orderId: invForm.orderId || undefined,
+        items: invForm.items.map((l) => ({ itemId: l.itemId, qty: Number(l.qty), unitPrice: Number(l.unitPrice) })),
+      })
+      flash(`NF ${r.invoice.number} registrada (${brl(r.invoice.total)}), aguardando entrada.`)
+      setInvForm({ number: '', supplierId: '', arrivedAt: '', orderId: '', items: [{ itemId: '', qty: '', unitPrice: '' }] })
+      load()
+    } catch (e: any) { setError(e.message) }
+  }
+
+  const enterInvoice = async (inv: any) => {
+    try {
+      const r = await api.enterInvoice(inv.id)
+      flash(`Entrada da NF ${inv.number} lançada: ${r.balances.map((b: any) => `${b.itemName} → ${num(b.balance)} ${b.unit}`).join(' · ')}`)
+      load()
+    } catch (e: any) { setError(e.message) }
+  }
+
   const suggestPurchase = (item: any) => {
     setTab('compras')
     setOrderForm({ supplierId: '', itemId: item.id, qty: String(Math.ceil(item.minStock * 1.5 - item.balance)), unitPrice: String(item.avgCost) })
@@ -125,7 +165,7 @@ export default function App() {
           </button>
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 pb-2 sm:px-4">
-          {([['dashboard', 'Dashboard'], ['estoque', 'Estoque'], ['movimentacoes', 'Movimentações'], ['compras', 'Compras']] as [Tab, string][]).map(([t, label]) => (
+          {([['dashboard', 'Dashboard'], ['estoque', 'Estoque'], ['movimentacoes', 'Movimentações'], ['compras', 'Compras'], ['notas', 'Notas fiscais']] as [Tab, string][]).map(([t, label]) => (
             <button key={t} onClick={() => setTab(t)}
               className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ${tab === t ? 'bg-[#2563EB] text-white' : 'bg-[var(--ec-surface2)] text-[var(--ec-muted)]'}`}>
               {label}
@@ -155,6 +195,20 @@ export default function App() {
                 </div>
               ))}
             </section>
+
+            {dash.invoicesMonth && (
+              <section className={`${cardCls} flex flex-wrap items-center justify-between gap-3`}>
+                <div>
+                  <h2 className="font-extrabold">🧾 Notas fiscais de entrada — mês</h2>
+                  <p className="mt-1 text-sm text-[var(--ec-muted)]">
+                    Chegaram <strong className="text-[var(--ec-text)]">{dash.invoicesMonth.arrived}</strong> ·{' '}
+                    entrada lançada <strong className="text-emerald-600">{dash.invoicesMonth.entered}</strong> ({brl(dash.invoicesMonth.enteredValue)}) ·{' '}
+                    aguardando <strong className={dash.invoicesMonth.awaiting ? 'text-amber-600' : ''}>{dash.invoicesMonth.awaiting}</strong>
+                  </p>
+                </div>
+                <button onClick={() => setTab('notas')} className="rounded-lg bg-[#2563EB] px-4 py-2.5 font-bold text-white">Ver levantamento</button>
+              </section>
+            )}
 
             {dash.belowMin.length > 0 && (
               <section className={`${cardCls} border-amber-300`}>
@@ -348,6 +402,184 @@ export default function App() {
                 </article>
               ))}
               {orders.length === 0 && <p className="text-[var(--ec-muted)]">Nenhum pedido nesse status.</p>}
+            </section>
+          </>
+        )}
+
+        {tab === 'notas' && invoices && (
+          <>
+            <section className={cardCls}>
+              <h2 className="font-extrabold">Levantamento de notas fiscais de entrada</h2>
+              <p className="text-xs text-[var(--ec-muted)]">Só entrada: quantas NFs chegaram, de quais produtos, quanto chegou e quantas já deram entrada no estoque.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {([['week', 'Semana atual'], ['month', 'Mês atual'], ['custom', 'Período']] as [string, string][]).map(([p, label]) => (
+                  <button key={p} onClick={() => setInvPeriod(p)}
+                    className={`rounded-full px-4 py-2 text-sm font-bold ${invPeriod === p ? 'bg-[#2563EB] text-white' : 'bg-[var(--ec-surface2)] text-[var(--ec-muted)]'}`}>
+                    {label}
+                  </button>
+                ))}
+                {invPeriod === 'custom' && (
+                  <>
+                    <input type="date" className={`${inputCls} w-auto`} value={invFrom} onChange={(e) => setInvFrom(e.target.value)} />
+                    <span className="text-sm text-[var(--ec-muted)]">até</span>
+                    <input type="date" className={`${inputCls} w-auto`} value={invTo} onChange={(e) => setInvTo(e.target.value)} />
+                  </>
+                )}
+              </div>
+            </section>
+
+            <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {[
+                ['NFs que chegaram', String(invoices.summary.arrived), brl(invoices.summary.arrivedValue) + ' em mercadoria'],
+                ['Deram entrada', String(invoices.summary.entered), 'lançadas no estoque'],
+                ['Aguardando entrada', String(invoices.summary.awaiting), invoices.summary.awaiting ? 'precisa lançar' : 'tudo lançado'],
+                ['Valor total entrado', brl(invoices.summary.enteredValue), 'no período'],
+              ].map(([label, value, sub]) => (
+                <div key={label} className={cardCls}>
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--ec-muted)]">{label}</p>
+                  <p className="mt-1 text-xl font-extrabold sm:text-2xl">{value}</p>
+                  <p className="text-xs text-[var(--ec-muted)]">{sub}</p>
+                </div>
+              ))}
+            </section>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <section className={cardCls}>
+                <h2 className="font-extrabold">Quanto chegou de cada produto</h2>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="text-xs uppercase text-[var(--ec-muted)]">
+                      <th className="py-1 pr-2">Produto</th><th className="py-1 pr-2">Chegou</th>
+                      <th className="py-1 pr-2">NFs</th><th className="py-1">Valor</th>
+                    </tr></thead>
+                    <tbody className="divide-y divide-[var(--ec-border)]">
+                      {invoices.byProduct.map((r: any) => (
+                        <tr key={r.itemId}>
+                          <td className="py-2 pr-2">{r.itemName}</td>
+                          <td className="py-2 pr-2"><strong>{num(r.qty)} {r.unit}</strong>
+                            {r.enteredQty < r.qty && <span className="block text-xs text-amber-600">{num(r.qty - r.enteredQty)} {r.unit} aguardando</span>}
+                          </td>
+                          <td className="py-2 pr-2">{r.invoiceCount}</td>
+                          <td className="py-2">{brl(r.value)}</td>
+                        </tr>
+                      ))}
+                      {invoices.byProduct.length === 0 && <tr><td colSpan={4} className="py-3 text-[var(--ec-muted)]">Nenhuma NF chegou nesse período.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className={cardCls}>
+                <h2 className="font-extrabold">NFs por semana (últimas 8)</h2>
+                <p className="text-xs text-[var(--ec-muted)]"><span className="font-bold text-emerald-600">■ deram entrada</span> · <span className="font-bold text-amber-500">■ aguardando</span></p>
+                <div className="mt-3 flex h-36 items-end gap-1 sm:gap-2">
+                  {invoices.weekly.map((w: any) => {
+                    const max = Math.max(1, ...invoices.weekly.map((x: any) => x.arrived))
+                    return (
+                      <div key={w.weekStart} className="flex flex-1 flex-col items-center gap-1"
+                        title={`Semana de ${dateBR(w.weekStart)} — chegaram ${w.arrived}, entrada ${w.entered} (${brl(w.value)})`}>
+                        <span className="text-[10px] font-bold">{w.arrived || ''}</span>
+                        <div className="flex h-24 w-full flex-col items-center justify-end">
+                          <div className="w-3 rounded-t bg-amber-400 sm:w-4" style={{ height: `${((w.arrived - w.entered) / max) * 100}%` }} />
+                          <div className={`w-3 bg-emerald-500 sm:w-4 ${w.arrived === w.entered ? 'rounded-t' : ''}`} style={{ height: `${Math.max(w.entered ? 4 : 0, (w.entered / max) * 100)}%` }} />
+                        </div>
+                        <span className="text-[10px] text-[var(--ec-muted)]">{dateBR(w.weekStart)}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            </div>
+
+            <section className={cardCls}>
+              <h2 className="font-extrabold">Registrar NF que chegou</h2>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <input className={inputCls} placeholder="Número da NF" value={invForm.number} onChange={(e) => setInvForm({ ...invForm, number: e.target.value })} />
+                <select className={inputCls} value={invForm.supplierId} onChange={(e) => setInvForm({ ...invForm, supplierId: e.target.value })}>
+                  <option value="">Fornecedor…</option>
+                  {meta.suppliers.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <input type="date" className={inputCls} value={invForm.arrivedAt} onChange={(e) => setInvForm({ ...invForm, arrivedAt: e.target.value })} />
+                <select className={inputCls} value={invForm.orderId} onChange={(e) => setInvForm({ ...invForm, orderId: e.target.value })}>
+                  <option value="">Sem pedido vinculado</option>
+                  {orders.filter((o: any) => o.status !== 'recebido' && o.status !== 'cancelado').map((o: any) => (
+                    <option key={o.id} value={o.id}>PC-{o.number} · {o.itemName}</option>
+                  ))}
+                </select>
+              </div>
+              {invForm.items.map((line, idx) => (
+                <div key={idx} className="mt-2 grid gap-2 sm:grid-cols-4">
+                  <select className={`${inputCls} sm:col-span-2`} value={line.itemId} onChange={(e) => {
+                    const item = meta.items.find((i: any) => i.id === e.target.value)
+                    const items = [...invForm.items]
+                    items[idx] = { ...line, itemId: e.target.value, unitPrice: item ? String(item.avgCost) : line.unitPrice }
+                    setInvForm({ ...invForm, items })
+                  }}>
+                    <option value="">Produto da NF…</option>
+                    {meta.items.map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                  </select>
+                  <input className={inputCls} type="number" placeholder="Quantidade" value={line.qty} onChange={(e) => {
+                    const items = [...invForm.items]; items[idx] = { ...line, qty: e.target.value }; setInvForm({ ...invForm, items })
+                  }} />
+                  <div className="flex gap-2">
+                    <input className={inputCls} type="number" step="0.01" placeholder="Valor unit. (R$)" value={line.unitPrice} onChange={(e) => {
+                      const items = [...invForm.items]; items[idx] = { ...line, unitPrice: e.target.value }; setInvForm({ ...invForm, items })
+                    }} />
+                    {invForm.items.length > 1 && (
+                      <button onClick={() => setInvForm({ ...invForm, items: invForm.items.filter((_, i) => i !== idx) })}
+                        className="shrink-0 rounded-lg bg-[var(--ec-surface2)] px-3 font-bold">✕</button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={() => setInvForm({ ...invForm, items: [...invForm.items, { itemId: '', qty: '', unitPrice: '' }] })}
+                  className="rounded-lg bg-[var(--ec-surface2)] px-4 py-2.5 font-bold">+ Adicionar item</button>
+                <button onClick={submitInvoice} className="rounded-lg bg-[#2563EB] px-4 py-2.5 font-extrabold text-white">
+                  Registrar NF{invForm.items.some((l) => l.qty && l.unitPrice)
+                    ? ` · ${brl(invForm.items.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0), 0))}` : ''}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-[var(--ec-muted)]">A NF nasce “aguardando entrada”; o estoque só entra quando você clicar em “Dar entrada” na lista abaixo.</p>
+            </section>
+
+            <section className="grid gap-3 sm:grid-cols-2">
+              {invoices.invoices.map((inv: any) => (
+                <article key={inv.id} className={`${cardCls} ${inv.status === 'aguardando_entrada' ? 'border-amber-400' : ''}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-[var(--ec-muted)]">chegou {dateBR(inv.arrivedAt)}{inv.orderNumber ? ` · PC-${inv.orderNumber}` : ''}</p>
+                      <h3 className="font-extrabold leading-snug">NF {inv.number}</h3>
+                      <p className="text-xs text-[var(--ec-muted)]">{inv.supplierName}</p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-extrabold ${INVOICE_COLOR[inv.status]}`}>{INVOICE_LABEL[inv.status]}</span>
+                  </div>
+                  <p className="mt-2 text-sm">{inv.items.length} {inv.items.length === 1 ? 'item' : 'itens'} · <strong>{brl(inv.total)}</strong></p>
+                  {inv.enteredAt && <p className="text-xs text-[var(--ec-muted)]">entrada lançada em {dateBR(inv.enteredAt)}</p>}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button onClick={() => setOpenInvoice(openInvoice === inv.id ? '' : inv.id)}
+                      className="rounded-lg bg-[var(--ec-surface2)] px-3 py-2 text-sm font-bold">
+                      {openInvoice === inv.id ? 'Esconder itens' : 'Ver itens'}
+                    </button>
+                    {inv.status === 'aguardando_entrada' && (
+                      <button onClick={() => enterInvoice(inv)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white">
+                        Dar entrada no estoque
+                      </button>
+                    )}
+                  </div>
+                  {openInvoice === inv.id && (
+                    <ul className="mt-3 divide-y divide-[var(--ec-border)] text-sm">
+                      {inv.items.map((line: any, i: number) => (
+                        <li key={i} className="flex flex-wrap justify-between gap-2 py-2">
+                          <span>{line.itemName}</span>
+                          <span>{num(line.qty)} {line.unit} × {brl(line.unitPrice)} = <strong>{brl(line.total)}</strong></span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </article>
+              ))}
+              {invoices.invoices.length === 0 && <p className="text-[var(--ec-muted)]">Nenhuma nota fiscal nesse período.</p>}
             </section>
           </>
         )}

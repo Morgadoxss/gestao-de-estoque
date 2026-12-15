@@ -14,4 +14,7 @@ export const api = {
   createOrder: (body: any) => req<any>('/api/orders', { method: 'POST', body: JSON.stringify(body) }),
   setOrderStatus: (id: string, status: string) =>
     req<any>(`/api/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  invoices: (params = '') => req<any>(`/api/invoices${params}`),
+  createInvoice: (body: any) => req<any>('/api/invoices', { method: 'POST', body: JSON.stringify(body) }),
+  enterInvoice: (id: string) => req<any>(`/api/invoices/${id}/enter`, { method: 'POST', body: '{}' }),
 }

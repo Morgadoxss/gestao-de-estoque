@@ -35,6 +35,14 @@ divisora para copos, taças e pratos, caixas para potes e assadeiras.
   Pendente → Aprovado → Aguardando entrega → Recebido; ao receber, a
   entrada no estoque é automática e o custo médio é recalculado
   (ponderado). Item abaixo do mínimo sugere a compra já preenchida.
+- **Notas fiscais de entrada** — levantamento do setor, só de entrada:
+  quantas NFs chegaram na semana/mês/período, de quais produtos e
+  quanto chegou de cada um, quantas já deram entrada no estoque e
+  quantas aguardam, valor total entrado, gráfico de NFs por semana e
+  lista com itens expansíveis. Registrar a NF que chegou (com pedido de
+  compra vinculado, quando houver) e clicar em “Dar entrada” lança os
+  itens no estoque referenciando a NF e recalcula o custo médio — sem
+  deixar lançar a mesma NF duas vezes. O dashboard resume as NFs do mês.
 
 ## Stack
 
@@ -66,3 +74,6 @@ Desenvolvimento: `npm run dev` (front, com proxy para a API) e
 | `GET /api/orders?status=` | pedidos de compra |
 | `POST /api/orders` | cria pedido (nasce Pendente) |
 | `PATCH /api/orders/:id/status` | muda status; `recebido` gera entrada no estoque |
+| `GET /api/invoices?period=week\|month\|custom&from=&to=` | levantamento de NFs de entrada: resumo, por produto, gráfico semanal |
+| `POST /api/invoices` | registra NF de entrada que chegou (aguardando entrada) |
+| `POST /api/invoices/:id/enter` | dá entrada no estoque pelos itens da NF (uma vez só) |

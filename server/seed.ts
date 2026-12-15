@@ -1,4 +1,4 @@
-import { Movement, PurchaseOrder, StoreData } from '../shared/types'
+import { InvoiceItem, Movement, NotaFiscalEntrada, PurchaseOrder, StoreData } from '../shared/types'
 
 // Seed 100% fictício: fornecedores, preços e quantidades inventados.
 // Os produtos acabados seguem linhas reais do catálogo público da
@@ -148,5 +148,65 @@ export function buildSeed(): StoreData {
     { id: 'pc-2012', number: 2012, supplierId: 'sup-plasticos', itemId: 'etiqueta', qty: 60, unitPrice: 24, total: 1440, status: 'recebido', createdAt: daysAgo(14), expectedAt: daysAgo(8), receivedAt: daysAgo(8) },
   ]
 
-  return { items, suppliers, movements, orders, nextOrderNumber: 2021, nextMovementId: mid }
+  // Notas fiscais de ENTRADA dos últimos ~60 dias: ligadas aos
+  // recebimentos de matéria-prima/embalagem acima (mesmos itens, qtds e
+  // datas), mais recebimentos do mês anterior e algumas que chegaram
+  // e ainda aguardam o lançamento da entrada no estoque.
+  // Números de NF, preços e quantidades são fictícios.
+  const invoices: NotaFiscalEntrada[] = []
+  let invSeq = 1
+  let nfNumber = 128900
+  const addInvoice = (
+    supplierId: string, days: number,
+    lines: [itemId: string, qty: number, unitPrice: number][],
+    status: NotaFiscalEntrada['status'] = 'entrada_lancada',
+    orderId: string | null = null,
+  ) => {
+    const invItems: InvoiceItem[] = lines.map(([itemId, qty, unitPrice]) => ({
+      itemId, qty, unitPrice, total: Math.round(qty * unitPrice * 100) / 100,
+    }))
+    const arrivedAt = daysAgo(days, rnd(7, 16))
+    invoices.push({
+      id: `nf-${invSeq++}`,
+      number: String(nfNumber -= rnd(37, 211)),
+      supplierId, arrivedAt, items: invItems,
+      total: Math.round(invItems.reduce((s, i) => s + i.total, 0) * 100) / 100,
+      status, orderId,
+      enteredAt: status === 'entrada_lancada' ? arrivedAt : null,
+    })
+  }
+  // mês anterior (31–60 dias atrás)
+  addInvoice('sup-mineradora', 52, [['areia', 300, 178]])
+  addInvoice('sup-madeiras', 49, [['pallet', 500, 36.5]])
+  addInvoice('sup-quimica', 47, [['barrilha', 60, 2320]])
+  addInvoice('sup-papelao', 45, [['colmeia', 20000, 0.8], ['caixa12', 4000, 3.25]])
+  addInvoice('sup-quimica', 44, [['calcario', 80, 405]])
+  addInvoice('sup-papelao', 40, [['caixa12', 6000, 3.3], ['fita', 200, 8.2]])
+  addInvoice('sup-mineradora', 38, [['areia', 300, 180]])
+  addInvoice('sup-plasticos', 36, [['stretch', 120, 59]])
+  addInvoice('sup-madeiras', 35, [['pallet', 500, 37]])
+  addInvoice('sup-quimica', 33, [['barrilha', 60, 2350], ['feldspato', 40, 590]])
+  addInvoice('sup-papelao', 31, [['colmeia', 20000, 0.82]])
+  // últimos 30 dias — espelham os recebimentos lançados nas movimentações
+  addInvoice('sup-mineradora', 24, [['areia', 300, 183]])
+  addInvoice('sup-madeiras', 20, [['pallet', 500, 37.5]])
+  addInvoice('sup-quimica', 18, [['barrilha', 60, 2375]])
+  addInvoice('sup-papelao', 17, [['caixa-potes', 3500, 5.7]])
+  addInvoice('sup-papelao', 16, [['colmeia', 20000, 0.85]], 'entrada_lancada', 'pc-2007')
+  addInvoice('sup-quimica', 15, [['calcario', 80, 415]])
+  addInvoice('sup-papelao', 14, [['colmeia-pratos', 8000, 1.55]])
+  addInvoice('sup-plasticos', 13, [['stretch', 120, 61]])
+  addInvoice('sup-quimica', 12, [['feldspato', 40, 605]])
+  addInvoice('sup-papelao', 11, [['caixa6tacas', 4000, 4.1], ['fita', 300, 8.4]])
+  addInvoice('sup-mineradora', 10, [['areia', 300, 185]], 'entrada_lancada', 'pc-2006')
+  addInvoice('sup-papelao', 9, [['caixa12', 6000, 3.4]])
+  addInvoice('sup-plasticos', 8, [['etiqueta', 60, 24]], 'entrada_lancada', 'pc-2012')
+  addInvoice('sup-madeiras', 6, [['pallet', 400, 38]], 'entrada_lancada', 'pc-2009')
+  // chegaram e ainda aguardam o lançamento da entrada
+  addInvoice('sup-madeiras', 2, [['pallet', 300, 37.8]], 'aguardando_entrada')
+  addInvoice('sup-quimica', 1, [['barrilha', 40, 2390]], 'aguardando_entrada')
+  addInvoice('sup-papelao', 0, [['colmeia', 10000, 0.84], ['caixa-potes', 2000, 5.75]], 'aguardando_entrada')
+  invoices.sort((a, b) => a.arrivedAt.localeCompare(b.arrivedAt))
+
+  return { items, suppliers, movements, orders, invoices, nextOrderNumber: 2021, nextMovementId: mid, nextInvoiceSeq: invSeq }
 }

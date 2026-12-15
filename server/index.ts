@@ -2,7 +2,7 @@ import express from 'express'
 import fs from 'fs'
 import path from 'path'
 import { buildSeed } from './seed'
-import { MovementType, OrderStatus, StoreData } from '../shared/types'
+import { InvoiceItem, MovementType, NotaFiscalEntrada, OrderStatus, StoreData } from '../shared/types'
 
 const app = express()
 app.use(express.json())
@@ -13,7 +13,11 @@ const DATA_FILE = path.join(DATA_DIR, 'store.json')
 function loadStore(): StoreData {
   try {
     if (fs.existsSync(DATA_FILE)) {
-      return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) as StoreData
+      const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) as StoreData
+      // dados salvos antes do módulo de notas fiscais
+      if (!Array.isArray(data.invoices)) data.invoices = []
+      if (!data.nextInvoiceSeq) data.nextInvoiceSeq = data.invoices.length + 1
+      return data
     }
   } catch { /* arquivo corrompido: volta pro seed */ }
   const seed = buildSeed()
@@ -43,12 +47,43 @@ function applyMovement(itemId: string, type: MovementType, qty: number, reason: 
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, items: store.items.length, movements: store.movements.length, orders: store.orders.length })
+  res.json({
+    ok: true, items: store.items.length, movements: store.movements.length,
+    orders: store.orders.length, invoices: store.invoices.length,
+    invoicesAwaiting: store.invoices.filter((i) => i.status === 'aguardando_entrada').length,
+  })
 })
 
 app.get('/api/meta', (_req, res) => {
   res.json({ items: store.items, suppliers: store.suppliers })
 })
+
+// Levantamento de notas fiscais de entrada num período (pela data de chegada)
+function invoiceSummary(fromIso: string, toIso: string) {
+  const list = store.invoices.filter((i) => i.arrivedAt >= fromIso && i.arrivedAt < toIso)
+  const entered = list.filter((i) => i.status === 'entrada_lancada')
+  return {
+    list,
+    arrived: list.length,
+    entered: entered.length,
+    awaiting: list.length - entered.length,
+    enteredValue: Math.round(entered.reduce((s, i) => s + i.total, 0)),
+    arrivedValue: Math.round(list.reduce((s, i) => s + i.total, 0)),
+  }
+}
+function enrichInvoice(inv: NotaFiscalEntrada) {
+  const order = inv.orderId ? store.orders.find((o) => o.id === inv.orderId) : null
+  return {
+    ...inv,
+    supplierName: store.suppliers.find((s) => s.id === inv.supplierId)?.name || inv.supplierId,
+    orderNumber: order ? order.number : null,
+    items: inv.items.map((line) => ({
+      ...line,
+      itemName: itemById(line.itemId)?.name || line.itemId,
+      unit: itemById(line.itemId)?.unit || '',
+    })),
+  }
+}
 
 app.get('/api/dashboard', (_req, res) => {
   const now = new Date()
@@ -84,7 +119,12 @@ app.get('/api/dashboard', (_req, res) => {
     .sort((a, b) => b[1] - a[1]).slice(0, 5)
     .map(([itemId, qty]) => ({ item: itemById(itemId), qty }))
   const awaiting = store.orders.filter((o) => o.status === 'aguardando_entrega' || o.status === 'aprovado')
+  const invMonth = invoiceSummary(monthStart, new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString())
   res.json({
+    invoicesMonth: {
+      arrived: invMonth.arrived, entered: invMonth.entered,
+      awaiting: invMonth.awaiting, enteredValue: invMonth.enteredValue,
+    },
     stockValue: Math.round(stockValue),
     totalItems: store.items.length,
     belowMin: belowMin.map((i) => ({ ...i, missing: Math.round((i.minStock - i.balance) * 100) / 100 })),
@@ -200,6 +240,142 @@ app.patch('/api/orders/:id/status', (req, res) => {
   }
   saveStore(store)
   res.json({ order, item })
+})
+
+// ---- Notas fiscais de entrada: levantamento do setor (só entrada) ----
+app.get('/api/invoices', (req, res) => {
+  const now = new Date()
+  const period = String(req.query.period || 'month')
+  let from: Date, to: Date
+  if (period === 'week') {
+    // semana atual, segunda a domingo
+    from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    from.setDate(from.getDate() - ((from.getDay() + 6) % 7))
+    to = new Date(from); to.setDate(to.getDate() + 7)
+  } else if (period === 'custom') {
+    from = new Date(String(req.query.from || ''))
+    to = new Date(String(req.query.to || ''))
+    if (isNaN(from.getTime()) || isNaN(to.getTime()) || to < from) {
+      return res.status(400).json({ error: 'Período inválido: informe data inicial e final.' })
+    }
+    to.setDate(to.getDate() + 1) // inclui o dia final inteiro
+  } else {
+    from = new Date(now.getFullYear(), now.getMonth(), 1)
+    to = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  }
+  const summary = invoiceSummary(from.toISOString(), to.toISOString())
+  // quanto chegou de cada produto no período
+  const byProductMap = new Map<string, { itemId: string; qty: number; enteredQty: number; invoiceCount: number; value: number }>()
+  for (const inv of summary.list) {
+    for (const line of inv.items) {
+      const row = byProductMap.get(line.itemId) || { itemId: line.itemId, qty: 0, enteredQty: 0, invoiceCount: 0, value: 0 }
+      row.qty += line.qty
+      if (inv.status === 'entrada_lancada') row.enteredQty += line.qty
+      row.invoiceCount += 1
+      row.value += line.total
+      byProductMap.set(line.itemId, row)
+    }
+  }
+  const byProduct = [...byProductMap.values()]
+    .sort((a, b) => b.value - a.value)
+    .map((row) => ({
+      ...row,
+      qty: Math.round(row.qty * 100) / 100,
+      enteredQty: Math.round(row.enteredQty * 100) / 100,
+      value: Math.round(row.value),
+      itemName: itemById(row.itemId)?.name || row.itemId,
+      unit: itemById(row.itemId)?.unit || '',
+    }))
+  // gráfico: NFs que chegaram por semana (últimas 8 semanas)
+  const weekly: { weekStart: string; arrived: number; entered: number; value: number }[] = []
+  const thisMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  thisMonday.setDate(thisMonday.getDate() - ((thisMonday.getDay() + 6) % 7))
+  for (let w = 7; w >= 0; w--) {
+    const start = new Date(thisMonday); start.setDate(start.getDate() - w * 7)
+    const end = new Date(start); end.setDate(end.getDate() + 7)
+    const s = invoiceSummary(start.toISOString(), end.toISOString())
+    weekly.push({ weekStart: start.toISOString(), arrived: s.arrived, entered: s.entered, value: s.enteredValue })
+  }
+  res.json({
+    period, from: from.toISOString(), to: to.toISOString(),
+    summary: {
+      arrived: summary.arrived, entered: summary.entered, awaiting: summary.awaiting,
+      enteredValue: summary.enteredValue, arrivedValue: summary.arrivedValue,
+    },
+    byProduct, weekly,
+    invoices: [...summary.list].sort((a, b) => b.arrivedAt.localeCompare(a.arrivedAt)).map(enrichInvoice),
+  })
+})
+
+app.post('/api/invoices', (req, res) => {
+  const { number, supplierId, arrivedAt, orderId, items } = req.body || {}
+  const supplier = store.suppliers.find((s) => s.id === supplierId)
+  if (!supplier) return res.status(400).json({ error: 'Fornecedor não encontrado.' })
+  const nfNumber = String(number || '').trim()
+  if (!nfNumber) return res.status(400).json({ error: 'Informe o número da nota fiscal.' })
+  if (store.invoices.some((i) => i.supplierId === supplier.id && i.number === nfNumber)) {
+    return res.status(400).json({ error: `NF ${nfNumber} desse fornecedor já foi registrada.` })
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Informe ao menos um item da nota fiscal.' })
+  }
+  const lines: InvoiceItem[] = []
+  for (const raw of items) {
+    const item = itemById(String(raw?.itemId || ''))
+    if (!item) return res.status(400).json({ error: 'Item da NF não encontrado.' })
+    const qty = Number(raw.qty), unitPrice = Number(raw.unitPrice)
+    if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: `Quantidade inválida para ${item.name}.` })
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) return res.status(400).json({ error: `Valor unitário inválido para ${item.name}.` })
+    lines.push({ itemId: item.id, qty, unitPrice, total: Math.round(qty * unitPrice * 100) / 100 })
+  }
+  let linkedOrder = null
+  if (orderId) {
+    linkedOrder = store.orders.find((o) => o.id === orderId) || null
+    if (!linkedOrder) return res.status(400).json({ error: 'Pedido de compra vinculado não encontrado.' })
+  }
+  const arrived = arrivedAt ? new Date(arrivedAt) : new Date()
+  if (isNaN(arrived.getTime())) return res.status(400).json({ error: 'Data de chegada inválida.' })
+  const invoice: NotaFiscalEntrada = {
+    id: `nf-${store.nextInvoiceSeq++}`,
+    number: nfNumber, supplierId: supplier.id,
+    arrivedAt: arrived.toISOString(), items: lines,
+    total: Math.round(lines.reduce((s, i) => s + i.total, 0) * 100) / 100,
+    status: 'aguardando_entrada',
+    orderId: linkedOrder ? linkedOrder.id : null,
+    enteredAt: null,
+  }
+  store.invoices.push(invoice)
+  saveStore(store)
+  res.status(201).json({ invoice: enrichInvoice(invoice) })
+})
+
+app.post('/api/invoices/:id/enter', (req, res) => {
+  const invoice = store.invoices.find((i) => i.id === req.params.id)
+  if (!invoice) return res.status(404).json({ error: 'Nota fiscal não encontrada.' })
+  if (invoice.status === 'entrada_lancada') {
+    return res.status(400).json({ error: `NF ${invoice.number} já teve a entrada lançada — não dá pra lançar duas vezes.` })
+  }
+  const balances: { itemName: string; balance: number; unit: string }[] = []
+  for (const line of invoice.items) {
+    const item = itemById(line.itemId)!
+    // custo médio ponderado com o valor da NF, igual ao recebimento de pedido
+    const newBalance = item.balance + line.qty
+    if (newBalance > 0) {
+      item.avgCost = Math.round(((item.balance * item.avgCost + line.qty * line.unitPrice) / newBalance) * 10000) / 10000
+    }
+    applyMovement(item.id, 'entrada', line.qty, 'Entrada — nota fiscal de entrada', `NF ${invoice.number}`)
+    balances.push({ itemName: item.name, balance: item.balance, unit: item.unit })
+  }
+  invoice.status = 'entrada_lancada'
+  invoice.enteredAt = new Date().toISOString()
+  // pedido vinculado ainda aberto: a NF comprova o recebimento dele
+  let order = invoice.orderId ? store.orders.find((o) => o.id === invoice.orderId) : null
+  if (order && order.status !== 'recebido' && order.status !== 'cancelado') {
+    order.status = 'recebido'
+    order.receivedAt = invoice.enteredAt
+  }
+  saveStore(store)
+  res.json({ invoice: enrichInvoice(invoice), balances, orderNumber: order ? order.number : null })
 })
 
 const distDir = path.join(__dirname, '..', '..', 'dist')
