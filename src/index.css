@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* EstoqueCerto — visual moderno e limpo, azul como cor principal.
+   Os tokens alimentam as classes bg-[var(--ec-*)] / text-[var(--ec-*)]
+   do App; o tema escuro usa a mesma linguagem, invertida. */
+:root {
+  --ec-bg: #f6f8fc;
+  --ec-surface: #ffffff;
+  --ec-surface2: #eef2f9;
+  --ec-text: #0f172a;
+  --ec-muted: #64748b;
+  --ec-border: #e2e8f0;
+  --ec-accent: #2563eb;
+  --ec-accent-dark: #1d4ed8;
+  --ec-on-accent: #ffffff;
+}
+
+.dark {
+  color-scheme: dark;
+  --ec-bg: #0b1220;
+  --ec-surface: #111a2e;
+  --ec-surface2: #1a2742;
+  --ec-text: #f1f5f9;
+  --ec-muted: #94a3b8;
+  --ec-border: #24304d;
+  --ec-accent: #3b82f6;
+  --ec-accent-dark: #2563eb;
+  --ec-on-accent: #ffffff;
+}
+
+body {
+  font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+  background: var(--ec-bg);
+  color: var(--ec-text);
+}

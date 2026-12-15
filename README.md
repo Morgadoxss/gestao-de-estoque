@@ -1,0 +1,68 @@
+# EstoqueCerto — Compras e Estoque
+
+Dashboard de **compras e controle de estoque** que simula a rotina de uma
+indústria de vidro: compra de matéria-prima e embalagem, recebimento,
+expedição para entrega e saída para o e-commerce. Os produtos acabados
+seguem linhas reais do catálogo público da Nadir Figueiredo — copo
+americano, taças Paulista/Windsor/Barone, pratos **Duralex** (Pétala,
+Astral) e utilidades **Marinex** (assadeiras, lasanheira, potes Facilita
+Vap com tampa, tigelas) — e a embalagem reflete esse uso amplo: colmeia
+divisora para copos, taças e pratos, caixas para potes e assadeiras.
+
+> Projeto de portfólio inspirado na experiência profissional do autor com
+> compras e estoque em indústria vidreira (ele trabalhou na área). As
+> linhas de produto são do catálogo público; **todos os dados são
+> fictícios** (fornecedores, preços e quantidades inventados) — nenhum
+> dado interno de empresa real é usado, e o site não usa logo/marca.
+
+## O que ele faz
+
+- **Dashboard** — valor em estoque, itens abaixo do estoque mínimo,
+  compras do mês, entradas × saídas, gráfico de movimentação dos últimos
+  14 dias, itens mais movimentados e pedidos aguardando recebimento.
+- **Estoque** — matérias-primas (areia sílica, barrilha, calcário,
+  feldspato), embalagens (colmeia divisora p/ copos e taças, divisora p/
+  pratos, caixa p/ 12 copos, caixa p/ 6 taças, caixa reforçada p/ potes
+  e assadeiras, pallet, filme stretch, fita, etiqueta) e produto acabado
+  (Copo Americano 190 ml, Long Drink Cylinder 300 ml, Caneca Americana,
+  taças Paulista/Windsor/Barone, pratos Duralex Pétala/Astral, assadeira
+  e lasanheira Marinex, pote Facilita Vap com tampa, tigela, jarra), com
+  saldo, unidade, estoque mínimo, custo médio e alerta de reposição.
+- **Movimentações** — entrada (recebimento), saída para entrega/expedição,
+  saída para e-commerce e ajuste de inventário, com histórico filtrável.
+  Saída maior que o saldo é bloqueada.
+- **Compras** — pedidos de compra por fornecedor com fluxo
+  Pendente → Aprovado → Aguardando entrega → Recebido; ao receber, a
+  entrada no estoque é automática e o custo médio é recalculado
+  (ponderado). Item abaixo do mínimo sugere a compra já preenchida.
+
+## Stack
+
+React + Vite + TypeScript + Tailwind CSS no front-end; Express +
+TypeScript no servidor; persistência em JSON com seed realista gerado em
+relação à data de subida (últimos ~30 dias de movimentação). Visual
+mobile-first, azul como cor principal, tema claro/escuro.
+
+## Como rodar
+
+```bash
+npm install
+npm run build
+npm start        # http://localhost:3000
+```
+
+Desenvolvimento: `npm run dev` (front, com proxy para a API) e
+`npm run dev:server` após um build do servidor.
+
+## API (resumo)
+
+| Rota | Descrição |
+|---|---|
+| `GET /api/health` | saúde do serviço e contadores |
+| `GET /api/dashboard` | métricas, gráfico 14 dias, alertas |
+| `GET /api/items?search=&category=&belowMin=1` | itens com saldo e valor |
+| `GET /api/movements?type=&itemId=&days=` | histórico de movimentações |
+| `POST /api/movements` | registra entrada/saída/ajuste (valida saldo) |
+| `GET /api/orders?status=` | pedidos de compra |
+| `POST /api/orders` | cria pedido (nasce Pendente) |
+| `PATCH /api/orders/:id/status` | muda status; `recebido` gera entrada no estoque |
