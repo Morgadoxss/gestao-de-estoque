@@ -1,4 +1,4 @@
-# EstoqueCerto — Compras e Estoque
+# Gestão de Estoque — Compras, Recebimento e Expedição
 
 Dashboard de **compras e controle de estoque** que simula a rotina de uma
 indústria de vidro: compra de matéria-prima e embalagem, recebimento,

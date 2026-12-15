@@ -383,7 +383,7 @@ if (fs.existsSync(distDir)) {
   app.use(express.static(distDir))
   app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')))
 } else {
-  app.get('/', (_req, res) => res.json({ ok: true, message: 'EstoqueCerto — API no ar. Faça o build do frontend para ver o site.' }))
+  app.get('/', (_req, res) => res.json({ ok: true, message: 'Gestão de Estoque — API no ar. Faça o build do frontend para ver o site.' }))
 }
 
-app.listen(PORT, () => console.log(`EstoqueCerto rodando na porta ${PORT}`))
+app.listen(PORT, () => console.log(`Gestão de Estoque rodando na porta ${PORT}`))

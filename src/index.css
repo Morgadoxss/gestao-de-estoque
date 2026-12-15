@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* EstoqueCerto — visual moderno e limpo, azul como cor principal.
+/* Gestão de Estoque — visual moderno e limpo, azul como cor principal.
    Os tokens alimentam as classes bg-[var(--ec-*)] / text-[var(--ec-*)]
    do App; o tema escuro usa a mesma linguagem, invertida. */
 :root {

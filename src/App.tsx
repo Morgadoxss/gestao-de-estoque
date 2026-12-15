@@ -84,7 +84,7 @@ export default function App() {
     const next = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     document.documentElement.classList.toggle('dark', next === 'dark')
-    try { localStorage.setItem('estoquecerto-theme', next) } catch {}
+    try { localStorage.setItem('gestao-de-estoque-theme', next) } catch {}
   }
 
   const flash = (msg: string) => { setNotice(msg); setTimeout(() => setNotice(''), 4000) }
@@ -156,7 +156,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#2563EB] text-sm font-extrabold text-white">E$</span>
             <div>
-              <h1 className="text-lg font-extrabold leading-tight sm:text-xl">EstoqueCerto</h1>
+              <h1 className="text-lg font-extrabold leading-tight sm:text-xl">Gestão de Estoque</h1>
               <p className="hidden text-xs text-[var(--ec-muted)] sm:block">Compras e estoque — indústria de vidro</p>
             </div>
           </div>
@@ -585,7 +585,7 @@ export default function App() {
         )}
 
         <footer className="pb-6 pt-2 text-center text-xs text-[var(--ec-muted)]">
-          EstoqueCerto — simulação com dados fictícios de compras e estoque de uma indústria de vidro.
+          Gestão de Estoque — simulação com dados fictícios de compras e estoque de uma indústria de vidro.
         </footer>
       </main>
     </div>

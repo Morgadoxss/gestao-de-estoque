@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: estoquecerto
+    name: gestao-de-estoque
     runtime: node
     plan: free
     buildCommand: npm install && npm run build
