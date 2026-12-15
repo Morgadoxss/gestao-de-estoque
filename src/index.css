@@ -2,18 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Gestão de Estoque — visual moderno e limpo, azul como cor principal.
-   Os tokens alimentam as classes bg-[var(--ec-*)] / text-[var(--ec-*)]
-   do App; o tema escuro usa a mesma linguagem, invertida. */
+/* Gestão de Estoque — visual estilo Power BI: fundo claro, cards brancos,
+   sombra suave, cantos arredondados e cores categóricas vivas nos gráficos
+   (paleta em src/charts.tsx). Os tokens alimentam as classes
+   bg-[var(--ec-*)] / text-[var(--ec-*)] do App; o tema escuro usa a mesma
+   linguagem, invertida. */
 :root {
-  --ec-bg: #f6f8fc;
+  --ec-bg: #f2f4f8;
   --ec-surface: #ffffff;
   --ec-surface2: #eef2f9;
-  --ec-text: #0f172a;
-  --ec-muted: #64748b;
-  --ec-border: #e2e8f0;
-  --ec-accent: #2563eb;
-  --ec-accent-dark: #1d4ed8;
+  --ec-text: #1b1b1b;
+  --ec-muted: #605e5c;
+  --ec-border: #e6e9f0;
+  --ec-accent: #118dff;
+  --ec-accent-dark: #0f6cbd;
   --ec-on-accent: #ffffff;
 }
 
@@ -25,13 +27,33 @@
   --ec-text: #f1f5f9;
   --ec-muted: #94a3b8;
   --ec-border: #24304d;
-  --ec-accent: #3b82f6;
-  --ec-accent-dark: #2563eb;
+  --ec-accent: #118dff;
+  --ec-accent-dark: #3b82f6;
   --ec-on-accent: #ffffff;
 }
 
 body {
-  font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+  font-family: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background: var(--ec-bg);
   color: var(--ec-text);
+}
+
+/* entrada suave dos cards do dashboard */
+@keyframes ec-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ec-rise {
+  animation: ec-rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ec-rise {
+    animation: none;
+  }
 }

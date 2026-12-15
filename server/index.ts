@@ -93,10 +93,25 @@ app.get('/api/dashboard', (_req, res) => {
   const monthOrders = store.orders.filter((o) => o.createdAt >= monthStart && o.status !== 'cancelado')
   const purchasesMonth = monthOrders.reduce((s, o) => s + o.total, 0)
   const monthMovs = store.movements.filter((m) => m.createdAt >= monthStart)
-  const sumType = (types: MovementType[]) =>
-    monthMovs.filter((m) => types.includes(m.type)).reduce((s, m) => {
+  // variação dos KPIs: últimos 14 dias (janela do gráfico) vs 14 dias anteriores
+  const start14 = new Date(now.getTime() - 14 * 86400000).toISOString()
+  const start28 = new Date(now.getTime() - 28 * 86400000).toISOString()
+  const last14Movs = store.movements.filter((m) => m.createdAt >= start14)
+  const prev14Movs = store.movements.filter((m) => m.createdAt >= start28 && m.createdAt < start14)
+  const last14Orders = store.orders.filter((o) => o.createdAt >= start14 && o.status !== 'cancelado')
+  const prev14Orders = store.orders.filter(
+    (o) => o.createdAt >= start28 && o.createdAt < start14 && o.status !== 'cancelado')
+  const sumType = (movs: typeof store.movements, types: MovementType[]) =>
+    movs.filter((m) => types.includes(m.type)).reduce((s, m) => {
       const item = itemById(m.itemId)
       return s + Math.abs(m.qty) * (item ? item.avgCost : 0)
+    }, 0)
+  // variação líquida de valor (entrada +, saída −, ajuste com sinal) num conjunto de movimentos
+  const netValue = (movs: typeof store.movements) =>
+    movs.reduce((s, m) => {
+      const item = itemById(m.itemId)
+      const delta = m.type === 'entrada' ? m.qty : m.type === 'ajuste' ? m.qty : -m.qty
+      return s + delta * (item ? item.avgCost : 0)
     }, 0)
   // gráfico: entradas x saídas (em R$) dos últimos 14 dias
   const chart: { date: string; entradas: number; saidas: number }[] = []
@@ -116,10 +131,42 @@ app.get('/api/dashboard', (_req, res) => {
   const movedCount = new Map<string, number>()
   for (const m of monthMovs) movedCount.set(m.itemId, (movedCount.get(m.itemId) || 0) + Math.abs(m.qty))
   const topItems = [...movedCount.entries()]
-    .sort((a, b) => b[1] - a[1]).slice(0, 5)
-    .map(([itemId, qty]) => ({ item: itemById(itemId), qty }))
+    .sort((a, b) => b[1] - a[1]).slice(0, 6)
+    .map(([itemId, qty]) => ({ item: itemById(itemId), qty: Math.round(qty * 100) / 100 }))
   const awaiting = store.orders.filter((o) => o.status === 'aguardando_entrega' || o.status === 'aprovado')
   const invMonth = invoiceSummary(monthStart, new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString())
+  // --- séries p/ os gráficos estilo Power BI (campos novos, compatível) ---
+  const byCategory = new Map<string, { category: string; value: number; items: number }>()
+  for (const i of store.items) {
+    const row = byCategory.get(i.category) || { category: i.category, value: 0, items: 0 }
+    row.value += i.balance * i.avgCost
+    row.items += 1
+    byCategory.set(i.category, row)
+  }
+  const stockByCategory = [...byCategory.values()]
+    .map((r) => ({ ...r, value: Math.round(r.value) }))
+    .sort((a, b) => b.value - a.value)
+  const since30 = new Date(Date.now() - 30 * 86400000).toISOString()
+  const bySupplier = new Map<string, { supplierId: string; supplierName: string; total: number; count: number }>()
+  for (const o of store.orders) {
+    if (o.createdAt < since30 || o.status === 'cancelado') continue
+    const row = bySupplier.get(o.supplierId) || {
+      supplierId: o.supplierId,
+      supplierName: store.suppliers.find((s) => s.id === o.supplierId)?.name || o.supplierId,
+      total: 0, count: 0,
+    }
+    row.total += o.total
+    row.count += 1
+    bySupplier.set(o.supplierId, row)
+  }
+  const purchasesBySupplier = [...bySupplier.values()]
+    .map((r) => ({ ...r, total: Math.round(r.total) }))
+    .sort((a, b) => b.total - a.total)
+  // compras por dia nos mesmos 14 dias do gráfico (sparkline do KPI)
+  const purchasesDaily = chart.map((c) => Math.round(
+    store.orders
+      .filter((o) => o.status !== 'cancelado' && o.createdAt.slice(0, 10) === c.date)
+      .reduce((s, o) => s + o.total, 0)))
   res.json({
     invoicesMonth: {
       arrived: invMonth.arrived, entered: invMonth.entered,
@@ -130,8 +177,23 @@ app.get('/api/dashboard', (_req, res) => {
     belowMin: belowMin.map((i) => ({ ...i, missing: Math.round((i.minStock - i.balance) * 100) / 100 })),
     purchasesMonth: Math.round(purchasesMonth),
     purchasesMonthCount: monthOrders.length,
-    entriesMonthValue: Math.round(sumType(['entrada'])),
-    exitsMonthValue: Math.round(sumType(['saida_entrega', 'saida_ecommerce'])),
+    entriesMonthValue: Math.round(sumType(monthMovs, ['entrada'])),
+    exitsMonthValue: Math.round(sumType(monthMovs, ['saida_entrega', 'saida_ecommerce'])),
+    // variação dos KPI cards: últimos 14 dias vs 14 dias anteriores
+    // (estoque: valor atual vs valor de 14 dias atrás)
+    current14: {
+      purchases: Math.round(last14Orders.reduce((s, o) => s + o.total, 0)),
+      entriesValue: Math.round(sumType(last14Movs, ['entrada'])),
+      exitsValue: Math.round(sumType(last14Movs, ['saida_entrega', 'saida_ecommerce'])),
+    },
+    previous: {
+      purchases: Math.round(prev14Orders.reduce((s, o) => s + o.total, 0)),
+      purchasesCount: prev14Orders.length,
+      entriesValue: Math.round(sumType(prev14Movs, ['entrada'])),
+      exitsValue: Math.round(sumType(prev14Movs, ['saida_entrega', 'saida_ecommerce'])),
+      stockValue: Math.round(stockValue - netValue(last14Movs)),
+    },
+    stockByCategory, purchasesBySupplier, purchasesDaily,
     chart, topItems, awaitingOrders: awaiting,
   })
 })
