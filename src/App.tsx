@@ -803,7 +803,7 @@ export default function App() {
         )}
 
         <footer className="pb-6 pt-2 text-center text-xs text-[var(--ec-muted)]">
-          Gestão de Estoque — simulação com dados fictícios de compras e estoque de uma indústria de vidro.
+          Gestão de Estoque — projeto de Guilherme Broggio Sousa (Morgadoxss) · simulação com dados fictícios de compras e estoque de uma indústria de vidro.
         </footer>
       </main>
     </div>

@@ -3,7 +3,7 @@ import { InvoiceItem, Movement, NotaFiscalEntrada, PurchaseOrder, StoreData } fr
 // Seed 100% fictício: fornecedores, preços e quantidades inventados.
 // Os produtos acabados seguem linhas reais do catálogo público da
 // Nadir Figueiredo (Duralex, Marinex, copo americano, taças Paulista/
-// Windsor/Barone...) porque o autor trabalhou lá — mas nenhum dado
+// Windsor/Barone...) porque trabalhei lá — mas nenhum dado
 // interno, preço ou quantidade real da empresa é usado.
 // As movimentações são geradas em relação ao momento da subida,
 // para o dashboard nascer vivo (últimos ~30 dias).

@@ -9,8 +9,9 @@ Astral) e utilidades **Marinex** (assadeiras, lasanheira, potes Facilita
 Vap com tampa, tigelas) — e a embalagem reflete esse uso amplo: colmeia
 divisora para copos, taças e pratos, caixas para potes e assadeiras.
 
-> Projeto de portfólio inspirado na experiência profissional do autor com
-> compras e estoque em indústria vidreira (ele trabalhou na área). As
+> Criei este projeto de portfólio inspirado na minha experiência
+> profissional com compras e estoque em indústria vidreira, onde trabalhei
+> na área. As
 > linhas de produto são do catálogo público; **todos os dados são
 > fictícios** (fornecedores, preços e quantidades inventados) — nenhum
 > dado interno de empresa real é usado, e o site não usa logo/marca.
@@ -80,3 +81,10 @@ Desenvolvimento: `npm run dev` (front, com proxy para a API) e
 | `GET /api/invoices?period=week\|month\|custom&from=&to=` | levantamento de NFs de entrada: resumo, por produto, gráfico semanal |
 | `POST /api/invoices` | registra NF de entrada que chegou (aguardando entrada) |
 | `POST /api/invoices/:id/enter` | dá entrada no estoque pelos itens da NF (uma vez só) |
+
+## Autor
+
+Desenvolvido por **Guilherme Broggio Sousa** ([@Morgadoxss](https://github.com/Morgadoxss)),
+estudante de Análise e Desenvolvimento de Sistemas (ADS) na UMC.
+
+**Site:** https://gestao-de-estoque-2pc6.onrender.com
