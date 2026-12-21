@@ -16,7 +16,7 @@
   },
   "description": "Gestão de Estoque — dashboard de compras e estoque simulando a rotina de uma indústria de vidro: matéria-prima, embalagem, expedição e e-commerce",
   "author": "Guilherme Broggio Sousa (Morgadoxss)",
-  "homepage": "https://gestao-de-estoque-2pc6.onrender.com",
+  "homepage": "https://morgadoxss.github.io/gestao-de-estoque/",
   "repository": {
     "type": "git",
     "url": "https://github.com/Morgadoxss/gestao-de-estoque.git"
