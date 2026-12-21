@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="author" content="Guilherme Broggio Sousa (Morgadoxss)" />
+    <title>Gestão de Estoque</title>
+    <meta
+      name="description"
+      content="Dashboard de compras e estoque de indústria de vidro: matéria-prima, embalagem, expedição e e-commerce."
+    />
+    <meta name="theme-color" content="#0F6CBD" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='4' fill='%230F6CBD'/%3E%3Cpath d='M18 33l10 10 18-20' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <script>
+      // Aplica o tema salvo (ou a preferência do sistema) antes do React
+      // carregar, para a página não piscar no tema claro.
+      (function () {
+        try {
+          var t = localStorage.getItem('gestao-de-estoque-theme')
+          if (
+            t === 'dark' ||
+            (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          ) {
+            document.documentElement.classList.add('dark')
+          }
+        } catch (e) {}
+      })()
+    </script>
+    <script type="module" crossorigin src="./assets/index-DQIeZMAe.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Cwl9thUY.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
