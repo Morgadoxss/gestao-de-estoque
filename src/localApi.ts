@@ -6,6 +6,11 @@ import {
   StoreData,
 } from '../shared/types'
 import { buildSeed } from '../server/seed'
+import {
+  checkInvoiceEnterConflict,
+  checkOrderReceiveConflict,
+  parseExpectedAt,
+} from '../shared/inventoryRules'
 
 const STORAGE_KEY = 'gestao_estoque_pages_v1'
 
@@ -425,10 +430,10 @@ export const localApi = {
       throw new Error('Quantidade do pedido deve ser maior que zero.')
     }
     if (!Number.isFinite(price) || price < 0) throw new Error('Preço unitário inválido.')
+    const expectedParsed = parseExpectedAt(expectedAt, supplier.leadDays)
+    if (!expectedParsed.ok) throw new Error(expectedParsed.error)
     const number = store.nextOrderNumber++
-    const expected = expectedAt
-      ? new Date(expectedAt).toISOString()
-      : new Date(Date.now() + supplier.leadDays * 86400000).toISOString()
+    const expected = expectedParsed.iso
     const order = {
       id: `pc-${number}`,
       number,
@@ -464,9 +469,12 @@ export const localApi = {
       throw new Error('Pedido já recebido não muda de status (estoque já entrou).')
     }
     if (order.status === 'cancelado') throw new Error('Pedido cancelado não muda de status.')
-    order.status = status
-    let item = itemById(store, order.itemId)!
+    let item = itemById(store, order.itemId)
+    if (!item) throw new Error('Item do pedido não encontrado.')
     if (status === 'recebido') {
+      const conflict = checkOrderReceiveConflict(order, store.invoices)
+      if (conflict) throw new Error(conflict)
+      order.status = status
       order.receivedAt = new Date().toISOString()
       const newBalance = item.balance + order.qty
       if (newBalance > 0) {
@@ -483,7 +491,9 @@ export const localApi = {
         'Recebimento — pedido de compra',
         `PC-${order.number}`,
       )
-      item = itemById(store, order.itemId)!
+      item = itemById(store, order.itemId) || item
+    } else {
+      order.status = status
     }
     saveStore(store)
     return clone({ order, item })
@@ -636,6 +646,13 @@ export const localApi = {
       throw new Error(
         `NF ${invoice.number} já teve a entrada lançada — não dá pra lançar duas vezes.`,
       )
+    }
+    const conflict = checkInvoiceEnterConflict(invoice, store.orders)
+    if (conflict) throw new Error(conflict)
+    for (const line of invoice.items) {
+      if (!itemById(store, line.itemId)) {
+        throw new Error(`Item da NF não encontrado: ${line.itemId}.`)
+      }
     }
     const balances: { itemName: string; balance: number; unit: string }[] = []
     for (const line of invoice.items) {

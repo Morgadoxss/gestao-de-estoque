@@ -3,9 +3,21 @@ import fs from 'fs'
 import path from 'path'
 import { buildSeed } from './seed'
 import { InvoiceItem, MovementType, NotaFiscalEntrada, OrderStatus, StoreData } from '../shared/types'
+import {
+  buildCsvDocument,
+  checkInvoiceEnterConflict,
+  checkOrderReceiveConflict,
+  parseExpectedAt,
+} from '../shared/inventoryRules'
 
 const app = express()
-app.use(express.json())
+app.use(express.json({ limit: '1mb' }))
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  next()
+})
 const PORT = Number(process.env.PORT || 3000)
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data')
 const DATA_FILE = path.join(DATA_DIR, 'store.json')
@@ -27,14 +39,17 @@ function loadStore(): StoreData {
 function saveStore(data: StoreData): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true })
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2))
+    const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2))
+    fs.renameSync(tmpFile, DATA_FILE)
   } catch { /* disco somente-leitura: segue em memória */ }
 }
 const store = loadStore()
 const itemById = (id: string) => store.items.find((i) => i.id === id)
 
 function applyMovement(itemId: string, type: MovementType, qty: number, reason: string, ref?: string) {
-  const item = itemById(itemId)!
+  const item = itemById(itemId)
+  if (!item) throw new Error(`Item não encontrado: ${itemId}`)
   const delta = type === 'entrada' ? qty : type === 'ajuste' ? qty : -qty
   item.balance = Math.round((item.balance + delta) * 100) / 100
   const mov = {
@@ -293,9 +308,10 @@ app.post('/api/orders', (req, res) => {
   const q = Number(qty), price = Number(unitPrice)
   if (!Number.isFinite(q) || q <= 0) return res.status(400).json({ error: 'Quantidade do pedido deve ser maior que zero.' })
   if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Preço unitário inválido.' })
+  const expectedParsed = parseExpectedAt(expectedAt, supplier.leadDays)
+  if (!expectedParsed.ok) return res.status(400).json({ error: expectedParsed.error })
   const number = store.nextOrderNumber++
-  const expected = expectedAt ? new Date(expectedAt).toISOString()
-    : new Date(Date.now() + supplier.leadDays * 86400000).toISOString()
+  const expected = expectedParsed.iso
   const order = {
     id: `pc-${number}`, number, supplierId: supplier.id, itemId: item.id,
     qty: q, unitPrice: price, total: Math.round(q * price * 100) / 100,
@@ -315,9 +331,12 @@ app.patch('/api/orders/:id/status', (req, res) => {
   if (!valid.includes(status)) return res.status(400).json({ error: 'Status inválido.' })
   if (order.status === 'recebido') return res.status(400).json({ error: 'Pedido já recebido não muda de status (estoque já entrou).' })
   if (order.status === 'cancelado') return res.status(400).json({ error: 'Pedido cancelado não muda de status.' })
-  order.status = status
-  let item = itemById(order.itemId)!
+  let item = itemById(order.itemId)
+  if (!item) return res.status(400).json({ error: 'Item do pedido não encontrado.' })
   if (status === 'recebido') {
+    const conflict = checkOrderReceiveConflict(order, store.invoices)
+    if (conflict) return res.status(400).json({ error: conflict })
+    order.status = status
     order.receivedAt = new Date().toISOString()
     // custo médio ponderado com o preço da compra
     const newBalance = item.balance + order.qty
@@ -325,7 +344,9 @@ app.patch('/api/orders/:id/status', (req, res) => {
       item.avgCost = Math.round(((item.balance * item.avgCost + order.qty * order.unitPrice) / newBalance) * 10000) / 10000
     }
     applyMovement(item.id, 'entrada', order.qty, 'Recebimento — pedido de compra', `PC-${order.number}`)
-    item = itemById(order.itemId)!
+    item = itemById(order.itemId) || item
+  } else {
+    order.status = status
   }
   saveStore(store)
   res.json({ order, item })
@@ -444,6 +465,15 @@ app.post('/api/invoices/:id/enter', (req, res) => {
   if (invoice.status === 'entrada_lancada') {
     return res.status(400).json({ error: `NF ${invoice.number} já teve a entrada lançada — não dá pra lançar duas vezes.` })
   }
+  const conflict = checkInvoiceEnterConflict(invoice, store.orders)
+  if (conflict) {
+    return res.status(400).json({ error: conflict })
+  }
+  for (const line of invoice.items) {
+    if (!itemById(line.itemId)) {
+      return res.status(400).json({ error: `Item da NF não encontrado: ${line.itemId}.` })
+    }
+  }
   const balances: { itemName: string; balance: number; unit: string }[] = []
   for (const line of invoice.items) {
     const item = itemById(line.itemId)!
@@ -465,6 +495,48 @@ app.post('/api/invoices/:id/enter', (req, res) => {
   }
   saveStore(store)
   res.json({ invoice: enrichInvoice(invoice), balances, orderNumber: order ? order.number : null })
+})
+
+app.get('/api/export/items.csv', (_req, res) => {
+  const csv = buildCsvDocument(
+    ['Código', 'Item', 'Categoria', 'Unidade', 'Saldo', 'Estoque mínimo', 'Custo médio (R$)', 'Valor total (R$)'],
+    store.items.map((i) => [
+      i.code,
+      i.name,
+      i.category,
+      i.unit,
+      i.balance,
+      i.minStock,
+      i.avgCost.toFixed(4).replace('.', ','),
+      (i.balance * i.avgCost).toFixed(2).replace('.', ','),
+    ]),
+  )
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="estoque-itens.csv"')
+  res.send(csv)
+})
+
+app.get('/api/export/movements.csv', (_req, res) => {
+  const csv = buildCsvDocument(
+    ['Data', 'Tipo', 'Item', 'Quantidade', 'Unidade', 'Motivo', 'Referência'],
+    [...store.movements]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((m) => {
+        const item = itemById(m.itemId)
+        return [
+          m.createdAt,
+          m.type,
+          item?.name || m.itemId,
+          m.qty,
+          item?.unit || '',
+          m.reason,
+          m.ref || '',
+        ]
+      }),
+  )
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="estoque-movimentacoes.csv"')
+  res.send(csv)
 })
 
 const distDir = path.join(__dirname, '..', '..', 'dist')
