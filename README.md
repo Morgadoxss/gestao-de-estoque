@@ -80,11 +80,13 @@ Desenvolvimento: `npm run dev` (front, com proxy para a API) e
 | `PATCH /api/orders/:id/status` | muda status; `recebido` gera entrada no estoque |
 | `GET /api/invoices?period=week\|month\|custom&from=&to=` | levantamento de NFs de entrada: resumo, por produto, gráfico semanal |
 | `POST /api/invoices` | registra NF de entrada que chegou (aguardando entrada) |
-| `POST /api/invoices/:id/enter` | dá entrada no estoque pelos itens da NF (uma vez só) |
+| `POST /api/invoices/:id/enter` | dá entrada no estoque pelos itens da NF (uma vez só; bloqueia duplicidade com pedido já recebido) |
+| `GET /api/export/items.csv` | exporta saldo e custo médio do estoque em CSV (UTF-8 com BOM, compatível com Excel) |
+| `GET /api/export/movements.csv` | exporta histórico de movimentações em CSV (UTF-8 com BOM, compatível com Excel) |
 
 ## Autor
 
 Desenvolvido por **Guilherme Broggio Sousa** ([@Morgadoxss](https://github.com/Morgadoxss)),
 estudante de Análise e Desenvolvimento de Sistemas (ADS) na UMC.
 
-**Site:** https://gestao-de-estoque-2pc6.onrender.com
+**Site:** https://morgadoxss.github.io/gestao-de-estoque/
