@@ -1,5 +1,9 @@
 # Gestão de Estoque — Compras, Recebimento e Expedição
 
+> **No ar, testável agora (GitHub Pages):** https://morgadoxss.github.io/gestao-de-estoque/ · **Portfólio:** https://morgadoxss.github.io/portfolio/ · **Autor:** Guilherme Broggio Sousa ([@Morgadoxss](https://github.com/Morgadoxss))
+
+![Tela real do Gestão de Estoque](docs/preview.jpg)
+
 Dashboard de **compras e controle de estoque** que simula a rotina de uma
 indústria de vidro: compra de matéria-prima e embalagem, recebimento,
 expedição para entrega e saída para o e-commerce. Os produtos acabados
@@ -15,6 +19,12 @@ divisora para copos, taças e pratos, caixas para potes e assadeiras.
 > linhas de produto são do catálogo público; **todos os dados são
 > fictícios** (fornecedores, preços e quantidades inventados) — nenhum
 > dado interno de empresa real é usado, e o site não usa logo/marca.
+
+## Estudo de caso
+
+- **Problema:** na minha rotina como assistente administrativo na Nadir (indústria de vidro), compras de insumos, recebimento, estoque, expedição e notas fiscais de entrada precisavam bater — qualquer divergência em planilha solta travava o setor.
+- **O que eu fiz:** transformei esse fluxo em sistema web (React, TypeScript e Node) unindo matérias-primas, embalagens e produtos acabados, pedidos de compra, movimentações, notas fiscais e dashboard estilo Power BI com segmentadores e cross-filtering.
+- **Resultado:** fluxo de compras a expedição centralizado e no ar no GitHub Pages, testável agora sem login, com KPIs de valor em estoque, alertas de mínimo e movimentação dos últimos 14 dias.
 
 ## O que ele faz
 
@@ -87,4 +97,4 @@ Desenvolvimento: `npm run dev` (front, com proxy para a API) e
 Desenvolvido por **Guilherme Broggio Sousa** ([@Morgadoxss](https://github.com/Morgadoxss)),
 estudante de Análise e Desenvolvimento de Sistemas (ADS) na UMC.
 
-**Site:** https://gestao-de-estoque-2pc6.onrender.com
+**Site (GitHub Pages):** https://morgadoxss.github.io/gestao-de-estoque/
